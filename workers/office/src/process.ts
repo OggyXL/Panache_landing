@@ -60,6 +60,23 @@ export type OfficeOptions = {
   memoryMb?: number
 }
 
+/** LibreOffice process groups still running, so they can be stopped if the worker exits. */
+const running = new Set<number>()
+let exitHookInstalled = false
+function killGroup(pid: number) {
+  try {
+    process.kill(-pid, "SIGKILL")
+  } catch {
+    // Already gone.
+  }
+}
+function installExitHook() {
+  if (exitHookInstalled) return
+  exitHookInstalled = true
+  // A worker that stops (deploy, crash, SIGTERM) must not leave LibreOffice running behind it.
+  process.on("exit", () => running.forEach(killGroup))
+}
+
 const hasPrlimit = () => existsSync("/usr/bin/prlimit") || existsSync("/bin/prlimit")
 
 /** Run LibreOffice once; resolves when it exits, rejects on timeout (after killing it). */
@@ -97,12 +114,12 @@ function runLibreOffice(
     }
     child.stdout.on("data", collect)
     child.stderr.on("data", collect)
+    installExitHook()
+    if (child.pid) running.add(child.pid)
     const kill = () => {
-      try {
-        if (child.pid) process.kill(-child.pid, "SIGKILL")
-      } catch {
-        // Already gone.
-      }
+      if (!child.pid) return
+      killGroup(child.pid)
+      running.delete(child.pid)
     }
     const timer = setTimeout(() => {
       kill()
@@ -155,14 +172,17 @@ export function createOfficeProcessor(options: OfficeOptions = {}): Processor {
     if (!target) throw new AppError("VALIDATION_FAILED")
     const csv = target === "csv" ? spreadsheetToCsvOptions.parse(input.options) : null
     const deadline = Date.now() + (input.timeoutMs ?? 5 * 60 * 1000) - 2000
-    const work = path.dirname(input.outDir)
+    // Absolute paths only: LibreOffice runs in the job's folder, and with a relative path it
+    // can't find the file and waits instead of exiting.
+    const work = path.resolve(path.dirname(input.outDir))
+    const outDir = path.resolve(input.outDir)
     const stem = (name: string) => name.replace(/\.[^.]+$/, "") || "document"
     const outputs: Awaited<ReturnType<Processor>>["outputs"] = []
 
     for (const [index, file] of input.inputs.entries()) {
       const format = file.format as OfficeFormat
       if (!OFFICE_FORMATS.includes(format)) throw new AppError("UNSUPPORTED_FORMAT")
-      checkOfficePackage(new Uint8Array(await readFile(file.path)), format)
+      checkOfficePackage(new Uint8Array(await readFile(path.resolve(file.path))), format)
 
       // A fresh profile and folders per file. The source gets a fixed, safe name: LibreOffice
       // names its output after it, and it must never see the user's file name.
@@ -173,7 +193,7 @@ export function createOfficeProcessor(options: OfficeOptions = {}): Processor {
       await mkdir(converted)
       await writeFile(path.join(profile, "user", "registrymodifications.xcu"), HARDENED_PROFILE)
       const source = path.join(jobDir, `document.${format}`)
-      await copyFile(file.path, source)
+      await copyFile(path.resolve(file.path), source)
 
       const filter =
         target === "pdf"
@@ -215,7 +235,7 @@ export function createOfficeProcessor(options: OfficeOptions = {}): Processor {
         const outName = safeFilename(
           `${stem(file.name)}${sheet && csv!.sheets === "all" ? `-${sheet}` : ""}.${target}`,
         )
-        const to = path.join(input.outDir, `${index}-${outputs.length}.${target}`)
+        const to = path.join(outDir, `${index}-${outputs.length}.${target}`)
         await rename(from, to)
         outputs.push({
           path: to,

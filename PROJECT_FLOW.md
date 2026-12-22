@@ -443,10 +443,72 @@ Off by default when deployed. Turn it on with configuration (see "Accounts, hist
 - Golden-fixture corpus with visual comparison; fidelity caveats on every tool page.
 - License review (MPL/LGPL obligations) and SBOM.
 
+### What was built in Phase 6
+
+Details, measurements and the license review are in
+[10-technical-validation.md](docs/file-platform/10-technical-validation.md#office-conversion-phase-6).
+Operations are in [infra/README.md](infra/README.md#office-conversion-phase-6).
+
+- **Office worker (`workers/office`, `Dockerfile.office`):**
+  - LibreOffice without Java or a desktop UI, plus metric-compatible fonts (Liberation,
+    Carlito, Caladea, Noto, DejaVu).
+  - Each file gets its own process, with:
+    - a fresh hardened profile: macros disabled, linked files and images blocked, links never
+      updated, formulas never recalculated;
+    - its own process group, killed on timeout and when the worker exits;
+    - an address-space cap (prlimit) and a minimal environment (no secrets).
+  - It runs on the internal network, with no internet.
+  - Before LibreOffice sees a file, its ZIP directory is checked. Bombs, encryption, the wrong
+    container type and damaged files are refused.
+  - Outputs are reopened (PDF) or decoded (CSV), and capped at 2,000 pages.
+- **Tools:**
+  - Word, ODT, PowerPoint, ODP, Excel and ODS to PDF.
+  - Excel and ODS to CSV (each sheet or the first; comma, semicolon or tab; UTF-8; values as
+    shown).
+  - CSV to Excel, which runs **in the browser** with a small XLSX writer: text stays text,
+    leading zeros are kept, nothing is ever a formula, and only plain numbers become numbers.
+  - Server-only pages go live only when `NEXT_PUBLIC_OFFICE_TOOLS=true`. The API runs them
+    only with `OFFICE_TOOLS_ENABLED=true`. They're queued on the `office` queue.
+  - Each page explains the upload and asks for consent first.
+- **Fidelity caveats:** on every tool page. The shared lists are in `src/tools/office/content.ts`.
+- **Golden fixtures:**
+  - Readable flat-ODF sources are built into real DOCX/ODT/XLSX/ODS/PPTX/ODP files, with
+    golden renders of every page and a manifest of the LibreOffice version
+    (`pnpm fixtures:office`).
+  - Tests check page counts, text, exact CSV output, and a per-page visual diff against the
+    same engine version.
+  - The browser-built XLSX is round-tripped through LibreOffice.
+- **Security tests (real LibreOffice):**
+  - a linked local image and section never reach the output (a default profile **does** leak
+    the image);
+  - a document-open macro doesn't run;
+  - the hardened settings are present in each job's profile;
+  - timeouts leave no process behind;
+  - a renamed workbook is refused;
+  - the page cap holds;
+  - relative scratch paths work (they used to hang).
+- **Cost and limits (measured):** typical file 1.3–1.5 s and ~216 MB; 577-page DOCX 5.4 s;
+  100k-row XLSX → PDF 12 s. Limits are 5 files of 50 MB, a 5-minute timeout, 1.5 GB of memory
+  and 2,000 pages.
+- **Rollback switch:**
+  - one tool: the admin kill switch, with no deploy;
+  - the API: `OFFICE_TOOLS_ENABLED=false`;
+  - the website: `NEXT_PUBLIC_OFFICE_TOOLS=false`.
+- **Licenses and SBOM:** license review for LibreOffice (MPL-2.0/LGPL), the fonts, sharp/libvips
+  (LGPL) and others. CI builds a CycloneDX SBOM (pnpm's built-in generator) as an artifact.
+- **Pandoc:** evaluated and **not shipped**. A safe configuration is written down for when
+  Markdown ↔ DOCX is wanted.
+- **Tests:** 19 LibreOffice tests (in the new CI `office` job), 5 package-check tests, 8 XLSX
+  writer tests, and 4 Playwright tests (office tools are skipped where LibreOffice isn't
+  installed).
+
 ### Done when
 
-- [ ] Each published input → output pair passes golden fixtures.
-- [ ] Per-job cost, time limits and concurrency are known; a rollback switch exists.
+- [x] Each published input → output pair passes golden fixtures. (Visual renders are tied to
+      LibreOffice 7.3.7; re-run `pnpm fixtures:office` inside the pinned worker image and commit,
+      so CI compares against the production engine.)
+- [x] Per-job cost, time limits and concurrency are known; a rollback switch exists. (Measured
+      locally; confirm per-job cost with the k6 load test on staging.)
 
 ---
 
@@ -500,7 +562,7 @@ Off by default when deployed. Turn it on with configuration (see "Accounts, hist
 | 3     | Hardening & public launch             | Done (CI run and dashboards pending)             |
 | 4     | Backend: upload, jobs, workers        | Built (needs real services)                      |
 | 5     | Accounts, history & paid tier         | Built (needs email, Stripe, MongoDB)             |
-| 6     | Document & spreadsheet conversion     | Not started                                      |
+| 6     | Document & spreadsheet conversion     | Built (needs office worker deployed)             |
 | 7     | Archives & extra image formats        | Not started                                      |
 | 8     | Ongoing                               | —                                                |
 

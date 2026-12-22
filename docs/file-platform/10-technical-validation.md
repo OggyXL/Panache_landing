@@ -27,6 +27,136 @@ Added in Phase 0 for the browser-first MVP. Licenses were read from each package
 | `papaparse`  | 5.7.2   | MIT        | CSV and TSV parsing and writing                           |
 | `fflate`     | 0.8.4   | MIT        | ZIP for batch downloads                                   |
 
+## Office conversion (Phase 6)
+
+### Engine and how it runs
+
+LibreOffice in headless mode (`soffice --convert-to`): no Java and no desktop UI (the `-nogui`
+packages in `Dockerfile.office`). Each file gets its own process, profile, time limit and
+address-space limit. The code is in `workers/office/src/process.ts`.
+
+Hostile-document behaviour was **tested here, not assumed**. These are LibreOffice 7.3 results
+from `tests/server/office.test.ts`:
+
+| Attack                                                       | Default LibreOffice profile                                   | Our job profile                                                                                                                                                                                                          |
+| ------------------------------------------------------------ | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Linked image pointing at a local file (ODT and DOCX)         | **Loaded into the PDF** (local file read)                     | Blocked (`BlockUntrustedRefererLinks`). Tested: no image in the output.                                                                                                                                                  |
+| Linked section pointing at a local document                  | Not updated (cached text used)                                | Not updated (`Writer/Content/Update/Link=0`). Tested: secret text absent.                                                                                                                                                |
+| Basic macro bound to opening the document                    | Didn't run in headless conversion, even at low macro security | Macros disabled (`DisableMacrosExecution`, security level 3). Tested as a regression guard; the settings are checked in every job's profile.                                                                             |
+| `WEBSERVICE()` formula fetching a URL                        | No request seen (even with forced recalculation)              | Recalculation off (`OOXMLRecalcMode`/`ODFRecalcMode=1`) and links never updated. Workers also have no network.                                                                                                           |
+| ZIP bomb, wrong container, encrypted package, truncated file | Would be parsed by LibreOffice                                | Refused **before** LibreOffice by reading the ZIP central directory (`workers/office/src/package.ts`): over 10,000 entries, over 1 GiB expanded, ratio above 250, encryption flags, missing parts, wrong ODF `mimetype`. |
+| Relative paths / hang                                        | LibreOffice waits instead of exiting                          | Absolute paths only. The timeout kills the whole process group, and LibreOffice is stopped when the worker exits. Tested: no process left behind.                                                                        |
+
+LibreOffice gets a minimal environment (`PATH`, `HOME`, `TMPDIR`, `LANG`), so the worker's
+database and storage secrets aren't in its environment.
+
+### Published conversions and fidelity
+
+Every conversion is covered by a golden fixture (`tests/fixtures/office`). The sources are
+readable flat ODF, built into real DOCX/ODT/XLSX/ODS/PPTX/ODP files by `pnpm fixtures:office`.
+The tests check:
+
+- page count;
+- the expected text (pdftotext), including accents and symbols;
+- every page against a golden render (pdftoppm, at most 1% of pixels differing), when
+  LibreOffice is the version the renders were made with;
+- exact CSV output.
+
+| Tool                      | Input → output         | Expected fidelity                                               | Known gaps (shown on the tool page)                                                                       |
+| ------------------------- | ---------------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Word to PDF               | DOCX → PDF             | High for text, headings, lists, tables, images, headers/footers | Missing fonts substituted with metric-compatible ones. SmartArt, some charts, equations, unusual anchors. |
+| ODT to PDF                | ODT → PDF              | Very high (native format)                                       | Missing fonts                                                                                             |
+| PowerPoint to PDF         | PPTX → PDF             | Good: one page per slide                                        | No animations, transitions, media or speaker notes. Some effects simplified.                              |
+| ODP to PDF                | ODP → PDF              | Very high                                                       | As above                                                                                                  |
+| Excel to PDF / ODS to PDF | XLSX/ODS → PDF         | Good; uses the file's print settings                            | Wide sheets split across pages. Cached values only. Charts drawn by LibreOffice.                          |
+| Excel to CSV / ODS to CSV | XLSX/ODS → CSV (UTF-8) | Exact values as shown, one file per sheet                       | No formatting. Formula-like text passes through as text (CSV-injection note on page).                     |
+| CSV to Excel (browser)    | CSV → XLSX             | Exact: text as inline strings, only plain numbers as numbers    | One sheet. Dates stay text.                                                                               |
+
+Legacy binary formats (DOC, XLS, PPT) and macro-enabled files (DOCM, XLSM) aren't offered:
+they carry more parser risk and macros.
+
+### Cost, time and concurrency (measured)
+
+Measured on this development machine (12 cores, LibreOffice 7.3.7, cold profile for every
+job, as in production):
+
+| File                                 | Wall time | Peak memory |
+| ------------------------------------ | --------- | ----------- |
+| Fixtures (1–2 pages, any format)     | 1.3–1.5 s | ~216 MB     |
+| 577-page DOCX → PDF                  | 5.4 s     | ~300 MB     |
+| 100,000-row XLSX → PDF (1,887 pages) | 12 s      | ~216 MB     |
+| 100,000-row XLSX → CSV               | 2.2 s     | ~216 MB     |
+
+Starting LibreOffice costs about 1.2 s of each job.
+
+**Settings:**
+
+- `JOB_MEMORY_MB=1536` (address-space cap) and `JOB_TIMEOUT_MS=300000`.
+- Output is limited to 2,000 PDF pages per file, and 5 files of 50 MB per job.
+- `WORKER_CONCURRENCY=2` per 4 GB container (`docker-compose.yml`).
+
+**Cost per job:** about 1.5 CPU-seconds for a typical document. A 2 vCPU / 4 GB worker handles
+roughly 2 conversions at a time, about 4,000 typical jobs an hour. Set the real per-job
+cost from the k6 load test on staging (`infra/load/jobs.k6.js`), and scale the office worker
+on the `office` queue's age (`/api/v1/admin/metrics`).
+
+### Rollback switch
+
+- **One tool:** `PATCH /api/v1/admin/tools/{toolId}` with `{"enabled": false}`, with no deploy
+  needed. The admin call can also lower that tool's limits.
+- **All office tools on the API:** `OFFICE_TOOLS_ENABLED=false`.
+- **The website:** `NEXT_PUBLIC_OFFICE_TOOLS=false` puts the pages back to "Coming soon" and
+  `noindex`.
+
+### Licenses (office worker image)
+
+| Component                           | License                               | Obligations in our use                                                                                                                                                                                                                             |
+| ----------------------------------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| LibreOffice (Debian packages)       | MPL-2.0 (some parts LGPL-3.0+)        | Run unmodified as a separate program, so there's nothing to publish for a hosted service. If the image is ever distributed, ship the license texts (`/usr/share/doc/*/copyright`, already in the image) and offer the source of the exact version. |
+| Liberation fonts 2                  | OFL-1.1                               | None for use; keep the license if redistributed                                                                                                                                                                                                    |
+| Carlito, Caladea                    | OFL-1.1, Apache-2.0                   | As above                                                                                                                                                                                                                                           |
+| Noto, DejaVu                        | OFL-1.1, Bitstream Vera/Public Domain | As above                                                                                                                                                                                                                                           |
+| `@img/sharp-libvips` (image worker) | LGPL-3.0-or-later                     | Dynamically linked prebuilt library: keep its license notice, and allow it to be replaced (it is a separate shared object).                                                                                                                        |
+| `caniuse-lite` (build time only)    | CC-BY-4.0                             | Attribution; not shipped to users                                                                                                                                                                                                                  |
+| `nodemailer`                        | MIT-0                                 | None                                                                                                                                                                                                                                               |
+
+**Software bill of materials:** CI produces a CycloneDX SBOM of production npm dependencies
+(`pnpm -r sbom --sbom-format cyclonedx --sbom-type application --prod`, artifact `sbom`). For
+the system packages in an image:
+`docker run --rm filemora-worker-office dpkg-query -W -f '${Package} ${Version}\n'`.
+Have counsel confirm the distribution model before shipping images to customers.
+
+### Pandoc (evaluated, not shipped)
+
+**Covers:** Markdown, HTML, plain text and EPUB to and from DOCX.
+
+**Strengths:**
+
+- Markdown → DOCX and DOCX → Markdown are useful and well supported.
+- It's a single static binary with no network access needed.
+- `--sandbox` (Pandoc 2.15+) blocks reading other files and network access.
+
+**Risks:**
+
+- Conversions are lossy by design: its intermediate document model drops styling. The manual
+  says so.
+- PDF output needs a TeX engine: a large image with more attack surface. Use LibreOffice for
+  PDF instead.
+- Lua filters and custom readers/writers can run code, so never accept them from users. Raw
+  HTML/LaTeX passthrough needs sanitising.
+- License is GPL-2.0-or-later. Running it as a separate program in a hosted service creates no
+  source obligations; distributing an image that contains it does.
+
+**Decision:** don't ship it in Phase 6. If Markdown ↔ DOCX is wanted, add it later as its own
+worker, configured as follows:
+
+- `pandoc --sandbox`, with no `--filter`, `--lua-filter`, `--template` or `--resource-path`
+  from users.
+- Only these formats: `-f markdown -t docx`, `-f docx -t markdown` and `-f html -t docx`.
+- Sanitise HTML input first.
+- Cover it with the same golden-fixture approach, and refuse EPUB until it has its own ZIP
+  checks.
+
 ## Architecture trade-offs
 
 - Self-hosted engines offer control and predictable per-operation cost at scale, but require patching, sandboxing, capacity management, and license compliance.

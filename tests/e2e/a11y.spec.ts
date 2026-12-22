@@ -9,7 +9,7 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 async function allPages(request: APIRequestContext) {
   const xml = await (await request.get("/sitemap.xml")).text()
   const paths = [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => new URL(m[1]).pathname)
-  return [...paths, "/tools/document/docx-to-pdf", "/does-not-exist"]
+  return [...paths, "/tools/archive/extract-zip", "/does-not-exist"]
 }
 
 async function expectNoViolations(page: Page, label: string) {

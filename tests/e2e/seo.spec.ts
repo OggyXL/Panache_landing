@@ -67,7 +67,7 @@ test("tools that are not live are noindexed and left out of the sitemap", async 
   request,
 }) => {
   const paths = await sitemapPaths(request)
-  for (const path of ["/tools/document/docx-to-pdf", "/tools/archive"]) {
+  for (const path of ["/tools/archive/extract-zip", "/tools/archive"]) {
     expect(paths).not.toContain(path)
     const res = await page.goto(path)
     expect(res?.status(), path).toBe(200)

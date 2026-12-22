@@ -95,22 +95,24 @@ test("files that aren't really the right format are rejected", async ({ page }) 
   await expect(page.locator(".file-queue")).toHaveCount(0)
 })
 
-const DOCX = {
-  name: "letter.docx",
-  mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+// A planned, one-file tool (Phase 7) and a file it accepts.
+const PLANNED_TOOL = "/tools/archive/extract-zip"
+const ZIP = {
+  name: "letter.zip",
+  mimeType: "application/zip",
   buffer: Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0, 0, 0]),
 }
 
 test("one-file tools stop accepting files once full, until one is removed", async ({ page }) => {
-  await openTool(page, "/tools/document/docx-to-pdf")
-  await page.getByTestId("file-input").setInputFiles(DOCX)
-  await expect(page.locator(".file-queue")).toContainText("letter.docx")
+  await openTool(page, PLANNED_TOOL)
+  await page.getByTestId("file-input").setInputFiles(ZIP)
+  await expect(page.locator(".file-queue")).toContainText("letter.zip")
   await expect(chooseButton(page)).toBeDisabled()
 
-  await page.getByRole("button", { name: "Remove letter.docx" }).click()
+  await page.getByRole("button", { name: "Remove letter.zip" }).click()
   await expect(page.locator(".file-queue")).toHaveCount(0)
   await expect(chooseButton(page)).toBeEnabled()
-  await expect(page.getByTestId("workspace-status")).toHaveText("letter.docx removed.")
+  await expect(page.getByTestId("workspace-status")).toHaveText("letter.zip removed.")
 })
 
 test("single-file tools replace the file when another is chosen", async ({ page }) => {
@@ -124,8 +126,8 @@ test("single-file tools replace the file when another is chosen", async ({ page 
 })
 
 test("planned tools say so and can't be run", async ({ page }) => {
-  await openTool(page, "/tools/document/docx-to-pdf")
+  await openTool(page, PLANNED_TOOL)
   await expect(page.getByText("This tool is still being built.")).toBeVisible()
-  await page.getByTestId("file-input").setInputFiles(DOCX)
+  await page.getByTestId("file-input").setInputFiles(ZIP)
   await expect(page.getByRole("button", { name: "Available soon" })).toBeDisabled()
 })

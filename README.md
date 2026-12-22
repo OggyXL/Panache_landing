@@ -24,18 +24,19 @@ The site runs at http://localhost:3000.
 
 ## Scripts
 
-| Command           | What it does                                                              |
-| ----------------- | ------------------------------------------------------------------------- |
-| `pnpm dev`        | Start the dev server                                                      |
-| `pnpm build`      | Production build                                                          |
-| `pnpm start`      | Serve the production build                                                |
-| `pnpm lint`       | ESLint                                                                    |
-| `pnpm typecheck`  | Generate route types, then `tsc --noEmit`                                 |
-| `pnpm format`     | Format everything with Prettier                                           |
-| `pnpm test`       | Unit tests (Vitest)                                                       |
-| `pnpm test:e2e`   | End-to-end, accessibility and SEO tests on a production build             |
-| `pnpm check`      | Lint, typecheck, format check and unit tests: run before a PR             |
-| `pnpm lighthouse` | Lighthouse mobile scores on the production build (run `pnpm build` first) |
+| Command                | What it does                                                               |
+| ---------------------- | -------------------------------------------------------------------------- |
+| `pnpm dev`             | Start the dev server                                                       |
+| `pnpm build`           | Production build                                                           |
+| `pnpm start`           | Serve the production build                                                 |
+| `pnpm lint`            | ESLint                                                                     |
+| `pnpm typecheck`       | Generate route types, then `tsc --noEmit`                                  |
+| `pnpm format`          | Format everything with Prettier                                            |
+| `pnpm test`            | Unit tests (Vitest)                                                        |
+| `pnpm test:e2e`        | End-to-end, accessibility and SEO tests on a production build              |
+| `pnpm check`           | Lint, typecheck, format check and unit tests: run before a PR              |
+| `pnpm lighthouse`      | Lighthouse mobile scores on the production build (run `pnpm build` first)  |
+| `pnpm fixtures:office` | Rebuild office golden fixtures and renders (needs LibreOffice and poppler) |
 
 A pre-commit hook (Husky and lint-staged) lints and formats staged files.
 
@@ -79,6 +80,18 @@ NEXT_PUBLIC_API_URL=http://localhost:8080 pnpm dev
 ```
 
 Connect MongoDB, S3-compatible storage and ClamAV through `.env.server.example`, or run the full stack with `docker compose up --build`. See [infra/README.md](infra/README.md).
+
+**Accounts, history and paid plans (Phase 5)** are optional and off until configured. They
+need email (SMTP) and, for paid plans, Stripe. To try them locally:
+
+```bash
+pnpm --filter @filemora/api dev:all       # accounts are on in development; emails are logged
+NEXT_PUBLIC_API_URL=http://localhost:8080 NEXT_PUBLIC_ACCOUNTS_ENABLED=true pnpm dev
+```
+
+**Office conversion (Phase 6)** turns Word, Excel, PowerPoint and OpenDocument files into PDF
+and CSV with LibreOffice in an isolated worker. With LibreOffice installed, add
+`OFFICE_TOOLS_ENABLED=true` to `dev:all` and `NEXT_PUBLIC_OFFICE_TOOLS=true` to the website.
 
 ## Documentation
 

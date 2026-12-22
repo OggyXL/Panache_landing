@@ -192,6 +192,22 @@ describe.skipIf(!HAS_LIBREOFFICE || !HAS_POPPLER)(
       ).rejects.toMatchObject({ code: "LIMIT_EXCEEDED" })
     })
 
+    it("works with relative scratch paths (LibreOffice would otherwise hang)", async () => {
+      const { dir, outDir } = await workspace()
+      const input = path.join(dir, "in")
+      await copyFile(path.join(FIXTURES, "document.docx"), input)
+      const relative = (p: string) => path.relative(process.cwd(), p)
+      const { outputs } = await processOffice({
+        toolId: "docx-to-pdf",
+        options: {},
+        inputs: [{ path: relative(input), name: "document.docx", format: "docx" }],
+        outDir: relative(outDir),
+        limits: { maxBytes: 50 * 1024 ** 2, maxFiles: 5 },
+        timeoutMs: 30_000,
+      })
+      expect(outputs[0].name).toBe("document.pdf")
+    })
+
     it("converts several files in one job, keeping names unique", async () => {
       const { outputs } = await convert("docx-to-pdf", [
         fixture("document.docx"),

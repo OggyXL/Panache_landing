@@ -129,6 +129,50 @@ How it stays correct:
   2. Then deletes files (bytes first), jobs, history, sessions, tokens and the account.
   3. Payment records stay for accounting. They hold no email, only the deleted account's ID.
 
+## Office conversion (Phase 6)
+
+**Tools:**
+
+- To PDF: DOCX, ODT, PPTX, ODP, XLSX and ODS.
+- To CSV: XLSX and ODS.
+- CSV → XLSX runs in the browser and needs nothing here.
+
+**Turn it on:**
+
+1. Build and run the office worker: `docker build -f Dockerfile.office -t filemora-worker-office .`
+   (or the `worker-office` service in `docker-compose.yml`). The image has LibreOffice without
+   Java or a desktop UI, plus metric-compatible fonts.
+2. Set `OFFICE_TOOLS_ENABLED=true` on the API (and the worker image already has it).
+3. Set `NEXT_PUBLIC_OFFICE_TOOLS=true` on the website and redeploy it. The pages go live and
+   are added to the sitemap.
+
+**Each conversion runs:**
+
+- in its own LibreOffice process, with a fresh, hardened profile: macros disabled, linked
+  files and images blocked, links never updated, formulas never recalculated;
+- in its own process group, killed on timeout, with an address-space cap (`JOB_MEMORY_MB`) and
+  a minimal environment;
+- on the `backend` network, with no internet;
+- after the file passes a check of its ZIP structure.
+
+Tests and measurements are in `docs/file-platform/10-technical-validation.md`.
+
+**Scaling:** about 1.5 CPU-seconds and about 220 MB for a typical document. Run
+`WORKER_CONCURRENCY=2` per 4 GB container, and add containers when the `office` queue's
+`oldestAgeMs` in `/api/v1/admin/metrics` stays above a minute.
+
+**Rollback:**
+
+- One tool: `PATCH /api/v1/admin/tools/docx-to-pdf {"enabled": false}`, with no deploy.
+- All office tools: `OFFICE_TOOLS_ENABLED=false`.
+- Pages: `NEXT_PUBLIC_OFFICE_TOOLS=false`.
+
+**Upgrading LibreOffice or fonts:**
+
+1. Run `pnpm fixtures:office` with the new version.
+2. Review the renders in `tests/fixtures/office/golden`, then commit them.
+3. The visual comparison only runs against renders made with the same LibreOffice version.
+
 ## Job lifecycle and deletion
 
 `created → queued → processing → succeeded | failed | cancelled → expired/deleted`, every change

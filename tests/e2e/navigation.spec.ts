@@ -23,9 +23,9 @@ test("the tools directory lists every category and links nothing that isn't live
     await expect(page.getByRole("heading", { level: 2, name })).toBeVisible()
   }
   // Planned tools are shown as "Coming soon" and are not links; live tools are links.
-  const wordCard = page.locator(".tool-card", { hasText: "Word to PDF" })
-  await expect(wordCard).toContainText("Coming soon")
-  await expect(page.locator('a.tool-card[href="/tools/document/docx-to-pdf"]')).toHaveCount(0)
+  const plannedCard = page.locator(".tool-card", { hasText: "Extract ZIP" })
+  await expect(plannedCard).toContainText("Coming soon")
+  await expect(page.locator('a.tool-card[href="/tools/archive/extract-zip"]')).toHaveCount(0)
   await expect(page.locator('a.tool-card[href="/tools/pdf/merge-pdf"]')).toHaveCount(1)
 })
 
