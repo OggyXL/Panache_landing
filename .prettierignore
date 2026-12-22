@@ -1,0 +1,13 @@
+.next
+out
+node_modules
+pnpm-lock.yaml
+playwright-report
+test-results
+next-env.d.ts
+AGENTS.md
+tests/fixtures
+public/pdfjs
+.lighthouseci
+**/dist
+.data

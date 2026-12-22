@@ -1,0 +1,17 @@
+{
+  "name": "@filemora/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Server-side building blocks: config, metadata store, object storage, queue, malware scanning, job service.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1195.0",
+    "@aws-sdk/s3-request-presigner": "^3.1195.0",
+    "@filemora/shared": "workspace:*",
+    "mongodb": "^8.0.0",
+    "zod": "^4.6.7"
+  }
+}

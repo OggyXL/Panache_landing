@@ -1,0 +1,28 @@
+{
+  "name": "@filemora/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "REST API (/api/v1): sessions, uploads, jobs, downloads, deletion, admin tool controls.",
+  "scripts": {
+    "dev": "tsx watch --tsconfig ../../tsconfig.json src/main.ts",
+    "start": "node dist/main.mjs",
+    "build": "node ../../scripts/bundle-service.mjs src/main.ts dist/main.mjs && node ../../scripts/bundle-service.mjs src/janitor-main.ts dist/janitor.mjs",
+    "janitor": "tsx --tsconfig ../../tsconfig.json src/janitor-main.ts",
+    "dev:all": "tsx --tsconfig ../../tsconfig.json src/dev-all.ts"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1195.0",
+    "@aws-sdk/s3-request-presigner": "^3.1195.0",
+    "@fastify/cors": "^11.4.3",
+    "@fastify/rate-limit": "^11.3.1",
+    "@filemora/server": "workspace:*",
+    "@filemora/shared": "workspace:*",
+    "fastify": "^5.12.10",
+    "mongodb": "^8.0.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.16"
+  }
+}

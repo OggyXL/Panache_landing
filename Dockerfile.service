@@ -1,0 +1,25 @@
+# syntax=docker/dockerfile:1
+# One image recipe for every backend service. Build with, for example:
+#   docker build -f Dockerfile.service --build-arg SERVICE_DIR=workers/pdf \
+#     --build-arg SERVICE_PKG=@filemora/worker-pdf -t filemora-worker-pdf .
+
+FROM node:22-slim AS build
+RUN corepack enable
+WORKDIR /repo
+COPY . .
+RUN pnpm install --frozen-lockfile
+ARG SERVICE_DIR
+ARG SERVICE_PKG
+RUN cd "$SERVICE_DIR" && pnpm build
+# Production dependencies of this service only.
+RUN pnpm --filter "$SERVICE_PKG" deploy --prod --legacy /out && cp -r "$SERVICE_DIR/dist" /out/dist
+
+FROM node:22-slim
+ENV NODE_ENV=production
+WORKDIR /app
+COPY --from=build --chown=root:root /out /app
+# Unprivileged user; the filesystem is read-only at runtime (see docker-compose.yml),
+# with scratch space on a size-limited tmpfs.
+USER node
+ENV WORKER_SCRATCH_DIR=/scratch
+CMD ["node", "--enable-source-maps", "dist/main.mjs"]

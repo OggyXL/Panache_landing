@@ -1,0 +1,12 @@
+node_modules
+**/node_modules
+.next
+**/dist
+.data
+.lighthouseci
+test-results
+playwright-report
+public/pdfjs
+.env*
+!.env.example
+!.env.server.example

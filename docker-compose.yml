@@ -1,0 +1,111 @@
+# Local and staging stack for the backend (Phase 4): API, workers, janitor, MongoDB, MinIO
+# (S3-compatible) and ClamAV. Workers sit on an internal-only network: they can reach the
+# database, storage and scanner, but not the internet.
+#
+#   cp .env.server.example .env.server   # then fill in secrets
+#   docker compose up --build
+#
+# The web app still runs with `pnpm dev`; set NEXT_PUBLIC_API_URL=http://localhost:8080.
+
+x-service: &service
+  build: &build
+    context: .
+    dockerfile: Dockerfile.service
+  env_file: .env.server
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-worker: &worker
+  <<: *service
+  networks: [backend]
+  tmpfs:
+    - /scratch:size=4g,mode=1777
+    - /tmp:size=256m
+  mem_limit: 3g
+  cpus: 2
+  depends_on: [mongo, minio, clamav]
+
+services:
+  api:
+    <<: *service
+    build: { <<: *build, args: { SERVICE_DIR: apps/api, SERVICE_PKG: "@filemora/api" } }
+    ports: ["8080:8080"]
+    networks: [backend, public]
+    tmpfs: ["/tmp:size=64m"]
+    depends_on: [mongo, minio, clamav]
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://localhost:8080/healthz').then(r=>process.exit(r.ok?0:1))",
+        ]
+      interval: 15s
+
+  janitor:
+    <<: *service
+    build: { <<: *build, args: { SERVICE_DIR: apps/api, SERVICE_PKG: "@filemora/api" } }
+    command: ["node", "--enable-source-maps", "dist/janitor.mjs"]
+    networks: [backend]
+    depends_on: [mongo, minio]
+
+  worker-image:
+    <<: *worker
+    build:
+      { <<: *build, args: { SERVICE_DIR: workers/image, SERVICE_PKG: "@filemora/worker-image" } }
+
+  worker-pdf:
+    <<: *worker
+    build: { <<: *build, args: { SERVICE_DIR: workers/pdf, SERVICE_PKG: "@filemora/worker-pdf" } }
+
+  mongo:
+    image: mongo:8
+    restart: unless-stopped
+    networks: [backend]
+    volumes: ["mongo-data:/data/db"]
+
+  minio:
+    image: minio/minio:latest
+    command: ["server", "/data", "--console-address", ":9001"]
+    restart: unless-stopped
+    env_file: .env.server
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:-filemora}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:-change-me-please}
+    # Published so browsers can use signed upload/download URLs (S3_PUBLIC_ENDPOINT).
+    ports: ["9000:9000", "9001:9001"]
+    networks: [backend, public]
+    volumes: ["minio-data:/data"]
+
+  # Creates the private bucket with a lifecycle backstop (objects older than 2 days are removed).
+  minio-setup:
+    image: minio/mc:latest
+    depends_on: [minio]
+    networks: [backend]
+    env_file: .env.server
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        until mc alias set local http://minio:9000 "$$S3_ACCESS_KEY_ID" "$$S3_SECRET_ACCESS_KEY"; do sleep 2; done &&
+        mc mb --ignore-existing local/"$$S3_BUCKET" &&
+        mc anonymous set none local/"$$S3_BUCKET" &&
+        mc ilm rule add --expire-days 2 local/"$$S3_BUCKET" || true
+
+  clamav:
+    image: clamav/clamav:stable
+    restart: unless-stopped
+    networks: [backend, public] # needs the internet only for signature updates (freshclam)
+    volumes: ["clamav-db:/var/lib/clamav"]
+
+networks:
+  backend:
+    internal: true
+  public: {}
+
+volumes:
+  mongo-data:
+  minio-data:
+  clamav-db:
