@@ -261,6 +261,9 @@ importers:
       '@types/node':
         specifier: ^24.19.5
         version: 24.19.5
+      '@types/nodemailer':
+        specifier: ^8.0.2
+        version: 8.0.2
       '@types/papaparse':
         specifier: ^5.5.3
         version: 5.5.3
@@ -333,6 +336,9 @@ importers:
       mongodb:
         specifier: ^8.0.0
         version: 8.0.0(socks@2.8.11)
+      nodemailer:
+        specifier: ^10.6.9
+        version: 10.6.9
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -355,6 +361,9 @@ importers:
       mongodb:
         specifier: ^8.0.0
         version: 8.0.0(socks@2.8.11)
+      nodemailer:
+        specifier: ^10.6.9
+        version: 10.6.9
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -385,6 +394,37 @@ importers:
       sharp:
         specifier: ^0.35.6
         version: 0.35.6(@types/node@24.19.5)
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      tsx:
+        specifier: ^4.23.16
+        version: 4.23.16
+
+  workers/office:
+    dependencies:
+      '@aws-sdk/client-s3':
+        specifier: ^3.1195.0
+        version: 3.1195.0
+      '@aws-sdk/s3-request-presigner':
+        specifier: ^3.1195.0
+        version: 3.1195.0
+      '@filemora/server':
+        specifier: workspace:*
+        version: link:../../packages/server
+      '@filemora/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      fflate:
+        specifier: ^0.8.4
+        version: 0.8.4
+      mongodb:
+        specifier: ^8.0.0
+        version: 8.0.0(socks@2.8.11)
+      pdf-lib:
+        specifier: ^1.17.1
+        version: 1.17.1
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -1683,6 +1723,9 @@ packages:
 
   '@types/node@24.19.5':
     resolution: {integrity: sha512-ec/rFZqAUZi/EC7ULlCz+5PA1LhVyJRuKosNWxIwxqmTBl2s3HrNfHePxJboPKzzjPl4POoSp1b0bSyrjz2sRQ==}
+
+  '@types/nodemailer@8.0.2':
+    resolution: {integrity: sha512-c7M5ox8p0nEOfbJ2E9Qcmt8/QCu/VzsiAhzBiZbvky2PhKZDHpKB3sQHBM5MEZNkCfBOaS6S9//AGPRTNB7IaA==}
 
   '@types/papaparse@5.5.3':
     resolution: {integrity: sha512-sIPjMQNgLRk4ZaZHRDv89N9h3017DEVqSLqwjbkvh5Jdv+hgotdaT2U/wRSDbNCqWKOFm8pPWYPBJe3UaxV2mQ==}
@@ -3647,6 +3690,10 @@ packages:
   node-releases@2.0.69:
     resolution: {integrity: sha512-d5F42lBs2joQkGNrIMVwWvM9wfSqvU/a3Lg+1GJMbNhflgOE6riYjwjkfCyNzNpvblWPeLIUn5Z78Rx6mAGXBg==}
     engines: {node: '>=18'}
+
+  nodemailer@10.6.9:
+    resolution: {integrity: sha512-EtKPeK2V22g11Uq7WjjBNB1QRPvtBTTC7/2YWvBO/yWEzqU+Ra6cHImMceP80a01tNWnTXFF8PJ8LAvUq2joLg==}
+    engines: {node: '>=20.0.0'}
 
   npm-run-path@4.0.1:
     resolution: {integrity: sha512-S48WzZW777zhNIrn7gxOlISNAqi9ZC/uQFnRdbeIHhZhCA6UqpkOT8T1G7BvfdgP4Er8gF4sUbaS0i7QvIfCWw==}
@@ -6001,6 +6048,10 @@ snapshots:
     dependencies:
       undici-types: 7.24.6
 
+  '@types/nodemailer@8.0.2':
+    dependencies:
+      '@types/node': 24.19.5
+
   '@types/papaparse@5.5.3':
     dependencies:
       '@types/node': 24.19.5
@@ -8089,6 +8140,8 @@ snapshots:
       semver: 6.3.2
 
   node-releases@2.0.69: {}
+
+  nodemailer@10.6.9: {}
 
   npm-run-path@4.0.1:
     dependencies:

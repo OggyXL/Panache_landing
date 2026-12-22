@@ -10,6 +10,7 @@ export function SiteFooter() {
       <p>Useful little tools for the files in your life.</p>
       <nav className="footer-links" aria-label="Footer">
         <Link href="/tools">All tools</Link>
+        <Link href="/pricing">Pricing</Link>
         <Link href="/privacy">Privacy</Link>
         <Link href="/terms">Terms</Link>
         <Link href="/help">Help</Link>

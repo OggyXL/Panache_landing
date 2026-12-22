@@ -1,3 +1,6 @@
+import { createMailer, type Mailer } from "../auth/mailer"
+import { StripeBilling } from "../billing/stripe"
+import type { BillingProvider } from "../billing/types"
 import type { Config } from "../config"
 import type { JobQueue } from "../queue/types"
 import { MemoryQueue } from "../queue/memory"
@@ -16,6 +19,9 @@ export type Services = {
   storage: ObjectStorage
   queue: JobQueue
   scanner: MalwareScanner
+  mailer: Mailer
+  /** Null when paid plans are off (BILLING_PROVIDER=none). */
+  billing: BillingProvider | null
   close(): Promise<void>
 }
 
@@ -52,5 +58,15 @@ export async function createServices(config: Config): Promise<Services> {
       ? new ClamAvScanner(config.CLAMAV_HOST, config.CLAMAV_PORT)
       : new NoScanner()
 
-  return { config, store, storage, queue, scanner, close: () => store.close() }
+  const mailer = createMailer(config)
+  const billing =
+    config.BILLING_PROVIDER === "stripe"
+      ? new StripeBilling(
+          config.STRIPE_SECRET_KEY!,
+          config.STRIPE_WEBHOOK_SECRET!,
+          config.STRIPE_API_BASE,
+        )
+      : null
+
+  return { config, store, storage, queue, scanner, mailer, billing, close: () => store.close() }
 }

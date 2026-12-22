@@ -9,6 +9,8 @@ export type ProcessorInput = {
   /** Write outputs here only. */
   outDir: string
   limits: ToolLimits
+  /** Wall-clock budget. Processors that start child processes must stop them within it. */
+  timeoutMs?: number
 }
 
 export type ProcessorOutput = {

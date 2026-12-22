@@ -1,0 +1,23 @@
+{
+  "libreoffice": "7.3.7.2",
+  "tools": {
+    "docx-to-pdf": {
+      "pages": 2
+    },
+    "odt-to-pdf": {
+      "pages": 2
+    },
+    "xlsx-to-pdf": {
+      "pages": 2
+    },
+    "ods-to-pdf": {
+      "pages": 2
+    },
+    "pptx-to-pdf": {
+      "pages": 2
+    },
+    "odp-to-pdf": {
+      "pages": 2
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "@filemora/worker-office",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Office worker (LibreOffice): DOCX/ODT/PPTX/ODP/XLSX/ODS to PDF and spreadsheets to CSV.",
+  "scripts": {
+    "dev": "tsx --tsconfig ../../tsconfig.json src/main.ts",
+    "start": "node dist/main.mjs",
+    "build": "node ../../scripts/bundle-service.mjs src/main.ts dist/main.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1195.0",
+    "@aws-sdk/s3-request-presigner": "^3.1195.0",
+    "@filemora/server": "workspace:*",
+    "@filemora/shared": "workspace:*",
+    "fflate": "^0.8.4",
+    "mongodb": "^8.0.0",
+    "pdf-lib": "^1.17.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.16"
+  }
+}

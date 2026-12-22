@@ -8,13 +8,14 @@ import type { FileRecord, SessionRecord } from "../store/types"
 import { effectiveTool } from "../tools"
 import type { Services } from "./context"
 import { consumeQuota } from "./quota"
+import { owns } from "./sessions"
 
 /** Bytes read from the start of an upload to identify it. */
 const SNIFF_BYTES = 64 * 1024
 
 export function ownedFile(file: FileRecord | null, session: SessionRecord): FileRecord {
-  // A file of another session is reported as missing, so IDs can't be probed.
-  if (!file || file.sessionId !== session.id) throw new AppError("NOT_FOUND")
+  // Another owner's file is reported as missing, so IDs can't be probed.
+  if (!file || !owns(session, file)) throw new AppError("NOT_FOUND")
   if (file.state === "deleted") throw new AppError("GONE")
   return file
 }
@@ -35,20 +36,21 @@ export async function createUpload(
     return signUpload(services, existing)
   }
 
-  const tool = await effectiveTool(services.store, request.toolId)
+  const tool = await effectiveTool(services, request.toolId)
   if (!tool) throw new AppError("VALIDATION_FAILED", "This tool can't process files on the server.")
   if (!tool.enabled) throw new AppError("TOOL_DISABLED")
   if (request.size > tool.limits.maxBytes) throw new AppError("LIMIT_EXCEEDED")
   const claimed = formatFromName(request.name)
   if (!claimed || !tool.inputs.includes(claimed)) throw new AppError("UNSUPPORTED_FORMAT")
 
-  await consumeQuota(services, session.id, { jobs: 0, bytes: request.size })
+  await consumeQuota(services, session, { jobs: 0, bytes: request.size })
 
   const id = randomId()
   const now = new Date()
   const file: FileRecord = {
     id,
     sessionId: session.id,
+    ...(session.userId ? { userId: session.userId } : {}),
     kind: "input",
     toolId: tool.toolId,
     objectKey: objectKey("input", session.id, id),
@@ -126,7 +128,7 @@ export async function validateUpload(
 ): Promise<"ready" | "rejected" | "skipped"> {
   const file = await services.store.getFile(fileId)
   if (!file || file.state !== "validating") return "skipped"
-  const tool = await effectiveTool(services.store, file.toolId)
+  const tool = await effectiveTool(services, file.toolId)
 
   const reject = async (code: string) => {
     await services.storage.delete(file.objectKey).catch(() => {})

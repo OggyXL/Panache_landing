@@ -20,7 +20,33 @@ export const LIMITS = {
   pdf: { maxBytes: 100 * MB, maxFiles: 1, maxPages: 500 },
   /** Server tools arrive in Phase 4 and later; final caps are set then. */
   server: { maxBytes: 50 * MB, maxFiles: 1 },
+  /** Office conversion on the server (Phase 6): provisional until measured on staging. */
+  office: { maxBytes: 50 * MB, maxFiles: 5, maxPages: 2000 },
 } as const
+
+/**
+ * Office conversions need the server (LibreOffice). They go live only when this deployment has
+ * the processing API and the office worker; otherwise their pages stay unlisted and noindex.
+ */
+const OFFICE_LIVE =
+  Boolean(process.env.NEXT_PUBLIC_API_URL) && process.env.NEXT_PUBLIC_OFFICE_TOOLS === "true"
+const officeStatus = OFFICE_LIVE ? "live" : "planned"
+
+function officeTool(
+  tool: Pick<
+    ToolDef,
+    "id" | "category" | "name" | "title" | "description" | "tagline" | "inputs" | "outputs"
+  >,
+): ToolDef {
+  return {
+    ...tool,
+    slug: tool.id,
+    processing: "server",
+    limits: LIMITS.office,
+    server: LIMITS.office,
+    status: officeStatus,
+  }
+}
 
 /**
  * The single source of truth for every tool. Routes, the sitemap, navigation and related
@@ -300,11 +326,10 @@ export const TOOLS: readonly ToolDef[] = [
     status: "live",
   },
 
-  // Documents and spreadsheets (Phase 6, server)
-  {
+  // Documents, spreadsheets and presentations (Phase 6, server: LibreOffice)
+  officeTool({
     id: "docx-to-pdf",
     category: "document",
-    slug: "docx-to-pdf",
     name: "Word to PDF",
     title: "Convert Word (DOCX) to PDF",
     description:
@@ -312,14 +337,10 @@ export const TOOLS: readonly ToolDef[] = [
     tagline: "Share documents as PDF",
     inputs: ["docx"],
     outputs: ["pdf"],
-    processing: "server",
-    limits: LIMITS.server,
-    status: "planned",
-  },
-  {
+  }),
+  officeTool({
     id: "odt-to-pdf",
     category: "document",
-    slug: "odt-to-pdf",
     name: "ODT to PDF",
     title: "Convert OpenDocument Text (ODT) to PDF",
     description:
@@ -327,14 +348,32 @@ export const TOOLS: readonly ToolDef[] = [
     tagline: "OpenDocument to PDF",
     inputs: ["odt"],
     outputs: ["pdf"],
-    processing: "server",
-    limits: LIMITS.server,
-    status: "planned",
-  },
-  {
+  }),
+  officeTool({
+    id: "pptx-to-pdf",
+    category: "document",
+    name: "PowerPoint to PDF",
+    title: "Convert PowerPoint (PPTX) to PDF",
+    description:
+      "Turn PowerPoint presentations into PDFs with one slide per page, with notes on animations, fonts and embedded media.",
+    tagline: "Slides as a PDF",
+    inputs: ["pptx"],
+    outputs: ["pdf"],
+  }),
+  officeTool({
+    id: "odp-to-pdf",
+    category: "document",
+    name: "ODP to PDF",
+    title: "Convert OpenDocument Presentation (ODP) to PDF",
+    description:
+      "Turn LibreOffice Impress presentations into PDFs with one slide per page, with notes on what doesn't carry over.",
+    tagline: "Impress slides as PDF",
+    inputs: ["odp"],
+    outputs: ["pdf"],
+  }),
+  officeTool({
     id: "xlsx-to-pdf",
     category: "spreadsheet",
-    slug: "xlsx-to-pdf",
     name: "Excel to PDF",
     title: "Convert Excel (XLSX) spreadsheets to PDF",
     description:
@@ -342,10 +381,40 @@ export const TOOLS: readonly ToolDef[] = [
     tagline: "Sheets ready to print",
     inputs: ["xlsx"],
     outputs: ["pdf"],
-    processing: "server",
-    limits: LIMITS.server,
-    status: "planned",
-  },
+  }),
+  officeTool({
+    id: "ods-to-pdf",
+    category: "spreadsheet",
+    name: "ODS to PDF",
+    title: "Convert OpenDocument Spreadsheet (ODS) to PDF",
+    description:
+      "Turn LibreOffice Calc spreadsheets into PDFs for sharing and printing, with notes on page breaks and wide sheets.",
+    tagline: "Calc sheets to PDF",
+    inputs: ["ods"],
+    outputs: ["pdf"],
+  }),
+  officeTool({
+    id: "xlsx-to-csv",
+    category: "spreadsheet",
+    name: "Excel to CSV",
+    title: "Convert Excel (XLSX) to CSV",
+    description:
+      "Export each sheet of an Excel workbook as a UTF-8 CSV file, using the values shown in the cells.",
+    tagline: "Workbook to plain data",
+    inputs: ["xlsx"],
+    outputs: ["csv"],
+  }),
+  officeTool({
+    id: "ods-to-csv",
+    category: "spreadsheet",
+    name: "ODS to CSV",
+    title: "Convert OpenDocument Spreadsheet (ODS) to CSV",
+    description:
+      "Export each sheet of a LibreOffice Calc spreadsheet as a UTF-8 CSV file, using the values shown in the cells.",
+    tagline: "Calc sheets to data",
+    inputs: ["ods"],
+    outputs: ["csv"],
+  }),
   {
     id: "csv-to-xlsx",
     category: "spreadsheet",
@@ -353,13 +422,13 @@ export const TOOLS: readonly ToolDef[] = [
     name: "CSV to Excel",
     title: "Convert CSV to Excel (XLSX)",
     description:
-      "Turn a CSV file into an Excel workbook, keeping text such as leading zeros intact and never running formulas.",
+      "Turn a CSV file into an Excel workbook in your browser, keeping text such as leading zeros intact and never running formulas.",
     tagline: "Tables into a workbook",
     inputs: ["csv"],
     outputs: ["xlsx"],
-    processing: "server",
-    limits: LIMITS.server,
-    status: "planned",
+    processing: "browser",
+    limits: LIMITS.data,
+    status: "live",
   },
 
   // Archives (Phase 7)

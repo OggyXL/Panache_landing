@@ -1,6 +1,8 @@
 import { log } from "../logger"
 import { SERVER_TOOLS } from "../tools"
+import { reconcileBilling } from "./billing"
 import type { Services } from "./context"
+import { recordHistory } from "./history"
 
 /** Objects older than this with no live record are orphans (interrupted uploads, crashes). */
 const ORPHAN_AGE_MS = 48 * 60 * 60 * 1000
@@ -13,6 +15,9 @@ export type JanitorReport = {
   jobsFailed: number
   orphansDeleted: number
   sessionsDeleted: number
+  historyExpired: number
+  billingChecked: number
+  billingFailed: number
 }
 
 /**
@@ -29,6 +34,9 @@ export async function runJanitor(services: Services, now = new Date()): Promise<
     jobsFailed: 0,
     orphansDeleted: 0,
     sessionsDeleted: 0,
+    historyExpired: 0,
+    billingChecked: 0,
+    billingFailed: 0,
   }
 
   // 1. Finished jobs past retention: delete every file, then mark the job expired.
@@ -78,15 +86,17 @@ export async function runJanitor(services: Services, now = new Date()): Promise<
         await queue.enqueue(tool?.queue ?? "pdf", job.id)
         report.jobsRequeued++
       }
-    } else if (
-      await store.updateJob(job.id, ["processing"], {
+    } else {
+      const failed = await store.updateJob(job.id, ["processing"], {
         status: "failed",
         errorCode: "PROCESSOR_TIMEOUT",
         completedAt: now,
         expiresAt: new Date(now.getTime() + 60 * 60 * 1000),
       })
-    ) {
-      report.jobsFailed++
+      if (failed) {
+        report.jobsFailed++
+        await recordHistory(services, failed)
+      }
     }
   }
 
@@ -102,6 +112,17 @@ export async function runJanitor(services: Services, now = new Date()): Promise<
   }
 
   report.sessionsDeleted = await store.deleteExpiredSessions(now)
+  // MongoDB's TTL index does this too; the explicit pass also covers the in-memory store.
+  report.historyExpired = await store.deleteExpiredHistory(now)
+
+  // 5. Billing: re-read paying customers from the provider, so a missed webhook self-heals.
+  try {
+    const billing = await reconcileBilling(services, now)
+    report.billingChecked = billing.checked
+    report.billingFailed = billing.failed
+  } catch (error) {
+    log.warn("janitor.billing_failed", { error: String(error).slice(0, 200) })
+  }
   log.info("janitor.run", report)
   return report
 }

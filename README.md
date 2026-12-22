@@ -69,6 +69,17 @@ docs/file-platform/      product and architecture blueprint
 
 To add a tool, follow the per-tool workflow in [PROJECT_FLOW.md](PROJECT_FLOW.md) (Phase 2).
 
+## Backend (Phase 4)
+
+Files too large for the browser can be processed on the server: a REST API, image and PDF workers, and a janitor that deletes files after 24 hours. It runs locally with no external services:
+
+```bash
+pnpm --filter @filemora/api dev:all            # API on :8080 with workers (in-memory, files on disk)
+NEXT_PUBLIC_API_URL=http://localhost:8080 pnpm dev
+```
+
+Connect MongoDB, S3-compatible storage and ClamAV through `.env.server.example`, or run the full stack with `docker compose up --build`. See [infra/README.md](infra/README.md).
+
 ## Documentation
 
 - [PROJECT_FLOW.md](PROJECT_FLOW.md): phases, scope, workflow and Definition of Done

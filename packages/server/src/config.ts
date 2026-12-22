@@ -50,6 +50,40 @@ const schema = z.object({
     .positive()
     .default(2 * 1024 ** 3),
 
+  /**
+   * Optional accounts (Phase 5). Defaults to on in development and test, off when deployed
+   * until email is configured.
+   */
+  ACCOUNTS_ENABLED: z.enum(["true", "false", "1", "0", ""]).optional(),
+  /** Public address of the website, for links in emails and checkout return pages. */
+  WEB_PUBLIC_URL: z.string().url().default("http://localhost:3000"),
+  /** Account sessions (HttpOnly cookie). */
+  ACCOUNT_SESSION_DAYS: z.coerce.number().int().min(1).max(90).default(30),
+
+  /** "log" prints emails (development only); "smtp" sends them. */
+  EMAIL_DRIVER: z.enum(["log", "smtp"]).default("log"),
+  /** smtp(s)://user:pass@host:port of any provider (Postmark, SES, Resend, Mailgun...). */
+  SMTP_URL: z.string().optional(),
+  EMAIL_FROM: z.string().default("Filemora <no-reply@localhost>"),
+
+  /** Paid plans. "none" keeps everyone on the free plan. */
+  BILLING_PROVIDER: z.enum(["none", "stripe"]).default("none"),
+  STRIPE_SECRET_KEY: z.string().optional(),
+  STRIPE_WEBHOOK_SECRET: z.string().optional(),
+  /** Stripe price IDs for the Pro plan (price_...). At least the monthly one. */
+  STRIPE_PRICE_PRO_MONTH: z.string().optional(),
+  STRIPE_PRICE_PRO_YEAR: z.string().optional(),
+  /** Only for tests against a fake Stripe. */
+  STRIPE_API_BASE: z.string().url().default("https://api.stripe.com"),
+
+  /**
+   * Office conversion (Phase 6): turn on only where the office worker (LibreOffice) runs.
+   * The admin kill switch can still turn single tools off.
+   */
+  OFFICE_TOOLS_ENABLED: bool,
+  /** The LibreOffice binary. */
+  LIBREOFFICE_PATH: z.string().default("soffice"),
+
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(2),
   /** Run each job in a worker thread with memory/time limits ("thread"), or inline (tests). */
   WORKER_ISOLATION: z.enum(["thread", "inline"]).default("thread"),
@@ -63,7 +97,9 @@ const schema = z.object({
   JOB_MEMORY_MB: z.coerce.number().int().min(128).default(1536),
 })
 
-export type Config = z.infer<typeof schema>
+export type Config = Omit<z.infer<typeof schema>, "ACCOUNTS_ENABLED"> & {
+  ACCOUNTS_ENABLED: boolean
+}
 
 /** Read and check configuration. Throws with every problem listed. */
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -72,9 +108,13 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     const problems = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`)
     throw new Error(`Invalid configuration:\n  ${problems.join("\n  ")}`)
   }
-  const config = parsed.data
+  const deployed = parsed.data.APP_ENV === "staging" || parsed.data.APP_ENV === "production"
+  const accounts = parsed.data.ACCOUNTS_ENABLED
+  const config: Config = {
+    ...parsed.data,
+    ACCOUNTS_ENABLED: accounts ? accounts === "true" || accounts === "1" : !deployed,
+  }
   const problems: string[] = []
-  const deployed = config.APP_ENV === "staging" || config.APP_ENV === "production"
 
   if (config.DATABASE_DRIVER === "mongodb" && !config.DATABASE_URL) {
     problems.push("DATABASE_URL is required when DATABASE_DRIVER=mongodb")
@@ -85,7 +125,21 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   if (config.STORAGE_DRIVER === "s3" && !config.S3_BUCKET) {
     problems.push("S3_BUCKET is required when STORAGE_DRIVER=s3")
   }
+  if (config.EMAIL_DRIVER === "smtp" && !config.SMTP_URL) {
+    problems.push("SMTP_URL is required when EMAIL_DRIVER=smtp")
+  }
+  if (config.BILLING_PROVIDER === "stripe") {
+    if (!config.STRIPE_SECRET_KEY) problems.push("STRIPE_SECRET_KEY is required for Stripe")
+    if (!config.STRIPE_WEBHOOK_SECRET) problems.push("STRIPE_WEBHOOK_SECRET is required for Stripe")
+    if (!config.STRIPE_PRICE_PRO_MONTH)
+      problems.push("STRIPE_PRICE_PRO_MONTH is required for Stripe")
+    if (!config.ACCOUNTS_ENABLED) problems.push("BILLING_PROVIDER=stripe needs ACCOUNTS_ENABLED")
+  }
   if (deployed) {
+    if (config.ACCOUNTS_ENABLED && config.EMAIL_DRIVER === "log")
+      problems.push("Accounts need EMAIL_DRIVER=smtp outside development")
+    if (config.STRIPE_API_BASE !== "https://api.stripe.com")
+      problems.push("STRIPE_API_BASE can only be changed in development and test")
     if (config.DATABASE_DRIVER === "memory")
       problems.push(`DATABASE_DRIVER=memory isn't allowed in ${config.APP_ENV}`)
     if (config.QUEUE_DRIVER === "memory")

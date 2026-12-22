@@ -49,3 +49,7 @@ Use stable error classes (`UNSUPPORTED_FORMAT`, `INVALID_FILE`, `LIMIT_EXCEEDED`
 ## Deployment shape
 
 Begin with one web/API deployment, managed MongoDB, private object storage, managed queue, and separate container workers in one region. Keep web/API stateless. Scale workers by queue depth and resource class. Maintain distinct queues and concurrency for image, PDF, office and archive jobs; never let a slow office job starve quick image jobs.
+
+## Implementation (Phase 4)
+
+Built as described, with two choices worth noting: the queue runs on MongoDB (leases via atomic `findOneAndUpdate`, retries, a dead-letter collection) so there is no extra service to operate, behind an interface that a managed queue can replace; and the job state machine omits `uploading`/`validating` for jobs, because a job is only created from files that are already uploaded and validated (files carry those states instead). See [infra/README.md](../../infra/README.md).

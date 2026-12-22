@@ -5,7 +5,7 @@ import type { FileFormat } from "@/tools/types"
 export const SNIFF_BYTES = 512
 
 const TEXT_FORMATS: FileFormat[] = ["json", "yaml", "csv", "tsv"]
-const ZIP_CONTAINERS: FileFormat[] = ["docx", "xlsx", "odt", "ods", "zip"]
+const ZIP_CONTAINERS: FileFormat[] = ["docx", "xlsx", "pptx", "odt", "ods", "odp", "zip"]
 
 function startsWith(bytes: Uint8Array, signature: number[], offset = 0): boolean {
   if (bytes.length < offset + signature.length) return false
@@ -18,8 +18,8 @@ function ascii(text: string): number[] {
 
 /**
  * Identify a binary format from its first bytes. Returns null for formats without a
- * signature (plain-text formats) and for anything unknown. DOCX, XLSX, ODT and ODS are
- * ZIP containers, so they all sniff as "zip".
+ * signature (plain-text formats) and for anything unknown. DOCX, XLSX, PPTX, ODT, ODS and ODP
+ * are ZIP containers, so they all sniff as "zip"; the server checks their contents.
  */
 export function sniffFormat(bytes: Uint8Array): FileFormat | null {
   if (startsWith(bytes, ascii("%PDF-"))) return "pdf"

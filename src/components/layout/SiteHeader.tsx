@@ -1,6 +1,7 @@
 import Image from "next/image"
 import Link from "next/link"
 import { ArrowRight, ArrowUpRight } from "lucide-react"
+import { AccountLink } from "@/components/account/AccountLink"
 
 export function SiteHeader() {
   return (
@@ -25,9 +26,12 @@ export function SiteHeader() {
           <Link href="/privacy">Privacy</Link>
           <Link href="/help">Help</Link>
         </nav>
-        <Link href="/tools" className="header-cta">
-          Explore tools <ArrowUpRight size={15} aria-hidden="true" />
-        </Link>
+        <div className="header-actions">
+          <AccountLink />
+          <Link href="/tools" className="header-cta">
+            Explore tools <ArrowUpRight size={15} aria-hidden="true" />
+          </Link>
+        </div>
       </header>
     </>
   )

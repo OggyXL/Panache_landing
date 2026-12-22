@@ -1,34 +1,66 @@
-import { AppError } from "@filemora/shared"
+import { AppError, PLANS, type PlanCode } from "@filemora/shared"
+import type { SessionRecord } from "../store/types"
 import type { Services } from "./context"
 
 export const today = (now = new Date()) => now.toISOString().slice(0, 10)
 
-/** Check, then count, a session's daily usage. Throws QUOTA_EXCEEDED when it would go over. */
-export async function consumeQuota(
-  services: Services,
-  sessionId: string,
-  add: { jobs: number; bytes: number },
-) {
-  const { QUOTA_JOBS_PER_DAY, QUOTA_BYTES_PER_DAY } = services.config
-  const day = today()
-  const used = await services.store.getUsage(sessionId, day)
-  if (used.jobs + add.jobs > QUOTA_JOBS_PER_DAY || used.bytes + add.bytes > QUOTA_BYTES_PER_DAY) {
-    throw new AppError("QUOTA_EXCEEDED")
-  }
-  // Atomic increment; a concurrent request can overshoot by at most one request.
-  return services.store.addUsage(sessionId, day, add)
+type Subject = {
+  key: string
+  plan: PlanCode | "anonymous"
+  limits: { jobs: number; bytes: number }
 }
 
-export async function usageSummary(services: Services, sessionId: string) {
-  const used = await services.store.getUsage(sessionId, today())
-  const reset = new Date(`${today()}T00:00:00.000Z`)
-  reset.setUTCDate(reset.getUTCDate() + 1)
+/** Whose quota a request counts against: the account (any device) or the anonymous session. */
+export async function quotaSubject(services: Services, session: SessionRecord): Promise<Subject> {
+  if (session.userId) {
+    const user = await services.store.getUser(session.userId)
+    if (!user) throw new AppError("UNAUTHORIZED")
+    const plan = PLANS[user.plan] ?? PLANS.free
+    return {
+      key: `user:${user.id}`,
+      plan: plan.code,
+      limits: { jobs: plan.quota.jobsPerDay, bytes: plan.quota.bytesPerDay },
+    }
+  }
   return {
+    key: session.id,
+    plan: "anonymous",
     limits: {
       jobs: services.config.QUOTA_JOBS_PER_DAY,
       bytes: services.config.QUOTA_BYTES_PER_DAY,
     },
-    used,
-    resetAt: reset.toISOString(),
   }
+}
+
+/**
+ * Count usage against the daily quota, atomically: the store adds only if the total stays
+ * within the limit, so concurrent requests can never overshoot. Throws QUOTA_EXCEEDED.
+ */
+export async function consumeQuota(
+  services: Services,
+  session: SessionRecord,
+  add: { jobs: number; bytes: number },
+) {
+  const subject = await quotaSubject(services, session)
+  const totals = await services.store.tryAddUsage(subject.key, today(), add, subject.limits)
+  if (!totals) throw new AppError("QUOTA_EXCEEDED")
+  return totals
+}
+
+/** Give back usage that was counted for something that then didn't happen. */
+export async function refundQuota(
+  services: Services,
+  session: SessionRecord,
+  add: { jobs: number; bytes: number },
+) {
+  const subject = await quotaSubject(services, session)
+  await services.store.addUsage(subject.key, today(), { jobs: -add.jobs, bytes: -add.bytes })
+}
+
+export async function usageSummary(services: Services, session: SessionRecord) {
+  const subject = await quotaSubject(services, session)
+  const used = await services.store.getUsage(subject.key, today())
+  const reset = new Date(`${today()}T00:00:00.000Z`)
+  reset.setUTCDate(reset.getUTCDate() + 1)
+  return { plan: subject.plan, limits: subject.limits, used, resetAt: reset.toISOString() }
 }

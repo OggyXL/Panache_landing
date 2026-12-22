@@ -40,6 +40,16 @@ export const FORMATS: Record<FileFormat, FormatInfo> = {
     extensions: [".ods"],
     mimeTypes: ["application/vnd.oasis.opendocument.spreadsheet"],
   },
+  pptx: {
+    label: "PowerPoint (PPTX)",
+    extensions: [".pptx"],
+    mimeTypes: ["application/vnd.openxmlformats-officedocument.presentationml.presentation"],
+  },
+  odp: {
+    label: "OpenDocument Presentation",
+    extensions: [".odp"],
+    mimeTypes: ["application/vnd.oasis.opendocument.presentation"],
+  },
   zip: { label: "ZIP", extensions: [".zip"], mimeTypes: ["application/zip"] },
   tar: { label: "TAR", extensions: [".tar"], mimeTypes: ["application/x-tar"] },
 }

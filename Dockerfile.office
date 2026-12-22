@@ -1,0 +1,37 @@
+# syntax=docker/dockerfile:1
+# Office worker (Phase 6): LibreOffice (headless, no Java) and metric-compatible fonts.
+#   docker build -f Dockerfile.office -t filemora-worker-office .
+
+FROM node:22-slim AS build
+RUN corepack enable
+WORKDIR /repo
+COPY . .
+RUN pnpm install --frozen-lockfile
+RUN cd workers/office && pnpm build
+RUN pnpm --filter @filemora/worker-office deploy --prod --legacy /out && cp -r workers/office/dist /out/dist
+
+FROM node:22-slim
+# The -nogui packages leave out the desktop UI and Java. Fonts are what documents usually ask
+# for, or metric-compatible stand-ins (same widths, so line breaks match): Liberation for
+# Arial/Times New Roman/Courier New, Carlito for Calibri, Caladea for Cambria, plus Noto and
+# DejaVu for other scripts. Pin versions here, and re-run the golden fixtures
+# (pnpm fixtures:office) whenever LibreOffice or a font changes.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+    libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui \
+    fonts-liberation2 fonts-crosextra-carlito fonts-crosextra-caladea \
+    fonts-dejavu-core fonts-noto-core fonts-noto-cjk \
+    util-linux \
+  && apt-get purge -y --auto-remove \
+  && rm -rf /var/lib/apt/lists/*
+ENV NODE_ENV=production \
+  LIBREOFFICE_PATH=/usr/bin/soffice \
+  WORKER_SCRATCH_DIR=/scratch \
+  OFFICE_TOOLS_ENABLED=true \
+  WORKER_ISOLATION=inline
+WORKDIR /app
+COPY --from=build --chown=root:root /out /app
+# Unprivileged; read-only root at runtime. LibreOffice writes only into each job's folder on
+# the /scratch tmpfs (its profile, HOME and TMPDIR all point there).
+USER node
+CMD ["node", "--enable-source-maps", "dist/main.mjs"]

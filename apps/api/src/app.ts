@@ -1,18 +1,48 @@
 import cors from "@fastify/cors"
 import rateLimit from "@fastify/rate-limit"
-import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify"
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify"
 import { z } from "zod"
 import {
   AppError,
+  changePasswordRequest,
+  checkoutRequest,
   createJobRequest,
   createUploadRequest,
+  deleteAccountRequest,
   downloadRequest,
+  emailRequest,
+  historyQuery,
   isAppError,
+  loginRequest,
+  preferencesRequest,
+  registerRequest,
+  resetPasswordRequest,
+  tokenRequest,
 } from "@filemora/shared"
 import {
   LocalStorage,
+  LogMailer,
   SERVER_TOOLS,
+  SESSION_COOKIE,
   authenticate,
+  changePassword,
+  clearHistory,
+  deleteAccount,
+  handleWebhook,
+  listHistory,
+  login,
+  logout,
+  me,
+  openBillingPortal,
+  planCatalog,
+  register,
+  requestPasswordReset,
+  requireAccounts,
+  resendVerification,
+  resetPassword,
+  startCheckout,
+  updatePreferences,
+  verifyEmail,
   contentDisposition,
   cancelJob,
   completeUpload,
@@ -74,7 +104,22 @@ export async function buildApp(services: Services): Promise<FastifyInstance> {
   await app.register(cors, {
     origin: origins,
     methods: ["GET", "POST", "PATCH", "DELETE", "PUT"],
+    // Account sessions use an HttpOnly cookie, sent only to these origins.
+    credentials: true,
     maxAge: 600,
+  })
+
+  // CSRF: a request that carries the account cookie (or signs in) and changes something must
+  // come from the website itself. SameSite=Lax already blocks most of this; this is the backstop.
+  const unsafe = new Set(["POST", "PUT", "PATCH", "DELETE"])
+  app.addHook("onRequest", async (request) => {
+    if (!unsafe.has(request.method)) return
+    const url = request.url
+    const cookieAuth =
+      !request.headers.authorization && request.headers.cookie?.includes(`${SESSION_COOKIE}=`)
+    if (!cookieAuth && !url.startsWith("/api/v1/auth/")) return
+    const origin = request.headers.origin
+    if (!origin || !origins.includes(origin)) throw new AppError("FORBIDDEN")
   })
   await app.register(rateLimit, { max: 300, timeWindow: "1 minute" })
 
@@ -110,7 +155,23 @@ export async function buildApp(services: Services): Promise<FastifyInstance> {
       .send({ error: { code: "NOT_FOUND", message: "Not found.", requestId: request.id } })
   })
 
-  const session = (request: FastifyRequest) => authenticate(services, request.headers.authorization)
+  const session = (request: FastifyRequest) =>
+    authenticate(services, request.headers.authorization, request.headers.cookie)
+
+  const secureCookie = services.config.API_PUBLIC_URL.startsWith("https://")
+  const cookie = (value: string, maxAgeSeconds: number) =>
+    [
+      `${SESSION_COOKIE}=${value}`,
+      "Path=/api/v1",
+      "HttpOnly",
+      "SameSite=Lax",
+      `Max-Age=${maxAgeSeconds}`,
+      ...(secureCookie ? ["Secure"] : []),
+    ].join("; ")
+  const signIn = (reply: FastifyReply, token: string, expiresAt: Date) =>
+    reply.header("Set-Cookie", cookie(token, Math.floor((expiresAt.getTime() - Date.now()) / 1000)))
+  const signOut = (reply: FastifyReply) => reply.header("Set-Cookie", cookie("", 0))
+  const strict = (max: number) => ({ config: { rateLimit: { max, timeWindow: "1 minute" } } })
   const admin = (request: FastifyRequest) => {
     const token = services.config.ADMIN_TOKEN
     const given = request.headers.authorization?.replace(/^Bearer /, "") ?? ""
@@ -140,13 +201,128 @@ export async function buildApp(services: Services): Promise<FastifyInstance> {
       v1.get("/tools", async () => ({
         tools: await Promise.all(
           SERVER_TOOLS.map(async (t) => {
-            const tool = (await effectiveTool(services.store, t.toolId))!
+            const tool = (await effectiveTool(services, t.toolId))!
             return { toolId: tool.toolId, enabled: tool.enabled, limits: tool.limits }
           }),
         ),
       }))
 
-      v1.get("/usage", async (request) => usageSummary(services, (await session(request)).id))
+      v1.get("/usage", async (request) => usageSummary(services, await session(request)))
+      v1.get("/plans", async () => planCatalog(services))
+
+      // Accounts (optional; anonymous use keeps working). Sessions are HttpOnly cookies.
+      v1.post("/auth/register", strict(10), async (request, reply) => {
+        const result = await register(services, parse(registerRequest, request.body))
+        signIn(reply, result.token, result.session.expiresAt)
+        return reply.status(201).send({ user: result.user })
+      })
+      v1.post("/auth/login", strict(10), async (request, reply) => {
+        const result = await login(services, parse(loginRequest, request.body))
+        signIn(reply, result.token, result.session.expiresAt)
+        return reply.send({ user: result.user })
+      })
+      v1.post("/auth/logout", async (request, reply) => {
+        const s = await session(request).catch(() => null)
+        if (s?.userId) await logout(services, s)
+        signOut(reply)
+        return reply.status(204).send()
+      })
+      v1.post("/auth/verify-email", strict(20), async (request) =>
+        verifyEmail(services, parse(tokenRequest, request.body).token),
+      )
+      v1.post("/auth/resend-verification", strict(5), async (request, reply) => {
+        requireAccounts(services)
+        await resendVerification(services, await session(request))
+        return reply.status(202).send({ sent: true })
+      })
+      v1.post("/auth/forgot-password", strict(5), async (request, reply) => {
+        await requestPasswordReset(services, parse(emailRequest, request.body).email)
+        return reply.status(202).send({ sent: true })
+      })
+      v1.post("/auth/reset-password", strict(10), async (request, reply) => {
+        await resetPassword(services, parse(resetPasswordRequest, request.body))
+        signOut(reply)
+        return reply.status(204).send()
+      })
+
+      v1.get("/me", async (request) => {
+        requireAccounts(services)
+        return me(services, await session(request))
+      })
+      v1.patch("/me/preferences", async (request) =>
+        updatePreferences(
+          services,
+          await session(request),
+          parse(preferencesRequest, request.body),
+        ),
+      )
+      v1.post("/me/password", strict(10), async (request, reply) => {
+        await changePassword(
+          services,
+          await session(request),
+          parse(changePasswordRequest, request.body),
+        )
+        return reply.status(204).send()
+      })
+      v1.delete("/me", strict(5), async (request, reply) => {
+        const s = await session(request)
+        const result = await deleteAccount(
+          services,
+          s,
+          parse(deleteAccountRequest, request.body).password,
+        )
+        signOut(reply)
+        return reply.send(result)
+      })
+
+      v1.get("/history", async (request) =>
+        listHistory(services, await session(request), parse(historyQuery, request.query)),
+      )
+      v1.delete("/history", async (request, reply) =>
+        reply.status(202).send(await clearHistory(services, await session(request))),
+      )
+
+      // Billing. Plans change only from verified webhooks and reconciliation, never redirects.
+      v1.post("/billing/checkout", strict(10), async (request, reply) =>
+        reply
+          .status(201)
+          .send(
+            await startCheckout(
+              services,
+              await session(request),
+              parse(checkoutRequest, request.body),
+            ),
+          ),
+      )
+      v1.post("/billing/portal", strict(10), async (request) =>
+        openBillingPortal(services, await session(request)),
+      )
+      await v1.register(async (hooks) => {
+        // The signature covers the exact bytes, so the body is kept raw.
+        hooks.removeAllContentTypeParsers()
+        hooks.addContentTypeParser(
+          "*",
+          { parseAs: "buffer", bodyLimit: 1024 * 1024 },
+          (_r, body, done) => done(null, body),
+        )
+        hooks.post("/webhooks/payments/:provider", async (request, reply) => {
+          const { provider } = request.params as { provider: string }
+          if (!services.billing || provider !== services.billing.name)
+            throw new AppError("NOT_FOUND")
+          await handleWebhook(services, request.body as Buffer, request.headers)
+          return reply.status(204).send()
+        })
+      })
+
+      // Development only: read emails the log mailer kept (for local testing and e2e tests).
+      const devEnv = services.config.APP_ENV === "development" || services.config.APP_ENV === "test"
+      if (devEnv && services.mailer instanceof LogMailer) {
+        const outbox = services.mailer.outbox
+        v1.get("/dev/emails", async (request) => {
+          const { to } = parse(z.object({ to: z.string().email() }), request.query)
+          return { emails: outbox.filter((e) => e.to === to.toLowerCase()).slice(-5) }
+        })
+      }
 
       v1.post("/uploads", async (request, reply) => {
         const s = await session(request)
@@ -193,9 +369,7 @@ export async function buildApp(services: Services): Promise<FastifyInstance> {
       v1.get("/admin/tools", async (request) => {
         admin(request)
         return {
-          tools: await Promise.all(
-            SERVER_TOOLS.map((t) => effectiveTool(services.store, t.toolId)),
-          ),
+          tools: await Promise.all(SERVER_TOOLS.map((t) => effectiveTool(services, t.toolId))),
           overrides: await services.store.listToolOverrides(),
         }
       })
@@ -220,13 +394,13 @@ export async function buildApp(services: Services): Promise<FastifyInstance> {
           at: new Date(),
         })
         log.info("admin.tool_updated", { toolId, enabled: override.enabled })
-        return effectiveTool(services.store, toolId)
+        return effectiveTool(services, toolId)
       })
       v1.get("/admin/metrics", async (request) => {
         admin(request)
         const queues = Object.fromEntries(
           await Promise.all(
-            (["validate", "image", "pdf"] as const).map(
+            (["validate", "image", "pdf", "office"] as const).map(
               async (q) => [q, await services.queue.stats(q)] as const,
             ),
           ),

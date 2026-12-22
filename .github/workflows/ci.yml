@@ -23,6 +23,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       - run: pnpm build
+      # Backend bundles (API, image, PDF and office workers).
+      - run: pnpm --filter "./apps/*" --filter "./workers/*" build
 
   e2e:
     name: End-to-end, accessibility and SEO (Chromium, Firefox, WebKit)
@@ -49,6 +51,37 @@ jobs:
             playwright-report/
             test-results/
           retention-days: 7
+
+  office:
+    name: Office conversion (LibreOffice) and golden fixtures
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install LibreOffice, fonts and poppler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui \
+            fonts-liberation2 fonts-crosextra-carlito fonts-crosextra-caladea poppler-utils
+      # Page counts, text, CSV output and security tests always run. The visual comparison runs
+      # only when LibreOffice matches the version the golden renders were made with.
+      - run: pnpm exec vitest run tests/server/office.test.ts tests/unit/office-package.test.ts
+      # CycloneDX SBOM of production npm dependencies (pnpm's built-in generator). System
+      # packages (LibreOffice, fonts) are listed from the office image; see 10-technical-validation.md.
+      - name: Software bill of materials
+        run: pnpm -r sbom --sbom-format cyclonedx --sbom-type application --prod --out sbom.cdx.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom.cdx.json
+          retention-days: 30
 
   lighthouse:
     name: Lighthouse (mobile)

@@ -16,6 +16,8 @@ type ServerProcessingProps = {
   options: Record<string, unknown>
   actionLabel: string
   onMessage: (message: string) => void
+  /** The tool always runs on the server (office conversion), not only for large files. */
+  serverOnly?: boolean
 }
 
 type Stage =
@@ -36,6 +38,7 @@ export function ServerProcessing({
   options,
   actionLabel,
   onMessage,
+  serverOnly = false,
 }: ServerProcessingProps) {
   const analytics = useToolAnalytics(tool.id)
   const [consent, setConsent] = useState(false)
@@ -107,10 +110,12 @@ export function ServerProcessing({
         <Server size={16} aria-hidden="true" /> Processed on our servers
       </h2>
       <p>
-        {entries.length === 1 ? "This file is" : "These files are"} too large to process safely in
-        your browser ({formatBytes(total)}). To continue, {entries.length === 1 ? "it" : "they"}{" "}
-        will be uploaded over an encrypted connection, processed, and deleted automatically within
-        24 hours. You can delete {entries.length === 1 ? "it" : "them"} sooner after downloading.
+        {serverOnly
+          ? `This conversion needs our servers: browsers can't read ${entries.length === 1 ? "this file" : "these files"} accurately (${formatBytes(total)}).`
+          : `${entries.length === 1 ? "This file is" : "These files are"} too large to process safely in your browser (${formatBytes(total)}).`}{" "}
+        To continue, {entries.length === 1 ? "it" : "they"} will be uploaded over an encrypted
+        connection, processed, and deleted automatically within 24 hours. You can delete{" "}
+        {entries.length === 1 ? "it" : "them"} sooner after downloading.
       </p>
       {!result && (
         <label className="server-consent">

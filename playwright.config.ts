@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process"
 import { defineConfig, devices } from "@playwright/test"
 
 const PORT = 3100
@@ -7,6 +8,9 @@ const API_URL = `http://localhost:${API_PORT}`
 
 // Browsers to test: E2E_BROWSERS=chromium,firefox,webkit (CI runs all three). Chromium runs
 // every test; Firefox and WebKit run the tool tests, where browser differences matter.
+// Office conversion (Phase 6) runs only where LibreOffice is installed; its tests skip otherwise.
+const OFFICE = spawnSync("soffice", ["--version"]).status === 0 ? "true" : "false"
+
 const BROWSERS = (process.env.E2E_BROWSERS ?? "chromium").split(",").map((b) => b.trim())
 const TOOL_TESTS = /(data-tools|image-tools|pdf-tools|workspace|security)\.spec\.ts$/
 const ENGINES = {
@@ -35,6 +39,9 @@ export default defineConfig({
         API_PORT: String(API_PORT),
         API_PUBLIC_URL: API_URL,
         WEB_ORIGIN: BASE_URL,
+        WEB_PUBLIC_URL: BASE_URL,
+        ACCOUNTS_ENABLED: "true",
+        OFFICE_TOOLS_ENABLED: OFFICE,
         LOCAL_STORAGE_DIR: "../../.data/e2e/storage",
         WORKER_SCRATCH_DIR: "../../.data/e2e/scratch",
         JOB_MEMORY_MB: "1024",
@@ -50,6 +57,8 @@ export default defineConfig({
         NEXT_PUBLIC_SITE_URL: BASE_URL,
         NEXT_PUBLIC_ENABLE_INDEXING: "true",
         NEXT_PUBLIC_API_URL: API_URL,
+        NEXT_PUBLIC_ACCOUNTS_ENABLED: "true",
+        NEXT_PUBLIC_OFFICE_TOOLS: "true",
       },
     },
   ],

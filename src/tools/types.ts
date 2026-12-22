@@ -19,6 +19,8 @@ export type FileFormat =
   | "odt"
   | "xlsx"
   | "ods"
+  | "pptx"
+  | "odp"
   | "zip"
   | "tar"
 

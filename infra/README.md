@@ -73,6 +73,62 @@ databases, buckets and tokens per environment.
 4. **Web app**: set `NEXT_PUBLIC_API_URL` (and `NEXT_PUBLIC_STORAGE_ORIGIN` if uploads go straight
    to a different host) so the CSP allows them and large files are offered server processing.
 
+## Accounts, history and billing (Phase 5)
+
+Accounts are optional: anonymous use never needs one. They're off in staging and production
+until you turn them on.
+
+1. **Same site:** serve the API on a subdomain of the website (for example `api.filemora.com`
+   for `filemora.com`). Account sessions are `HttpOnly`, `SameSite=Lax` cookies scoped to
+   `/api/v1`. Browsers block cookies from a different site, so a separate domain won't work.
+   `WEB_ORIGIN` must list the website's origin: changes made with the cookie must come from it
+   (an extra protection against cross-site request forgery).
+2. **Email:** set `EMAIL_DRIVER=smtp`, `SMTP_URL` (any provider: Postmark, SES, Resend,
+   Mailgun…) and `EMAIL_FROM`, plus `WEB_PUBLIC_URL` for the links. Set up SPF, DKIM and DMARC for
+   the sending domain. Emails are plain text, with no tracking.
+3. **Turn on:** set `ACCOUNTS_ENABLED=true` on the API and `NEXT_PUBLIC_ACCOUNTS_ENABLED=true` on
+   the website.
+4. **Stripe (optional):**
+   - Create a Pro product with a monthly (and optionally yearly) price, and set
+     `STRIPE_PRICE_PRO_MONTH` / `STRIPE_PRICE_PRO_YEAR`, and `STRIPE_SECRET_KEY`.
+   - Add a webhook endpoint `https://<api>/api/v1/webhooks/payments/stripe` for
+     `checkout.session.completed`, `customer.subscription.created`, `.updated`, `.deleted`,
+     `invoice.paid` and `invoice.payment_failed`, and set `STRIPE_WEBHOOK_SECRET`.
+   - Turn on the customer portal (Settings → Billing → Customer portal) with cancellation and
+     payment-method updates.
+   - Set `BILLING_PROVIDER=stripe` on the API, and on the website `NEXT_PUBLIC_BILLING_ENABLED=true`
+     plus `NEXT_PUBLIC_PRO_PRICE_MONTH_LABEL` (for example `$9 / month`).
+   - Test with Stripe test keys and the Stripe CLI (`stripe listen --forward-to …`) before
+     using live keys.
+
+How it stays correct:
+
+- **Passwords:** hashed with scrypt (OWASP parameters). Common passwords are refused.
+- **Sign-in:** one generic error for a wrong email or password. Rate limits apply per IP and
+  per account (10 failures in 15 minutes).
+- **Email links:** single-use and expiring (24 h to verify, 1 h to reset). The token travels in
+  the URL fragment, so it never reaches server logs. A reset signs out every device.
+- **Quota:** counted atomically. A conditional increment adds only if the total stays within
+  the limit, and each input file is claimed by exactly one job. Run
+  `TEST_DATABASE_URL=mongodb://… pnpm test` against a disposable MongoDB to check this on
+  MongoDB itself.
+- **Plan changes:** only from verified webhooks and reconciliation, never from the browser
+  returning from checkout:
+  - Webhooks are checked for signature and a 5-minute timestamp window.
+  - Each event ID is processed once.
+  - The plan is always re-read from Stripe, so a duplicate, late or out-of-order event can't
+    set a wrong plan.
+  - Each run, the janitor re-checks every Stripe customer not checked in the last 6 hours, so
+    a missed webhook corrects itself.
+- **History:** stores the tool, outcome, sizes and timing only, never names or contents. It's
+  kept 30 days (free) or 365 days (Pro). "Clear history" also deletes every stored file of the
+  account.
+- **Account deletion:**
+  1. Cancels Stripe subscriptions and deletes the Stripe customer first. If that fails,
+     nothing is deleted, so the user can retry.
+  2. Then deletes files (bytes first), jobs, history, sessions, tokens and the account.
+  3. Payment records stay for accounting. They hold no email, only the deleted account's ID.
+
 ## Job lifecycle and deletion
 
 `created → queued → processing → succeeded | failed | cancelled → expired/deleted`, every change

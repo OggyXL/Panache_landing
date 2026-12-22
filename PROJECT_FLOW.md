@@ -331,12 +331,27 @@ Also allow pasting text, not only file upload.
 7. **Routing:** the registry gains a per-tool size threshold. Small files stay in the browser; larger ones go to the server, and the UI says so before upload.
 8. **Admin kill switch:** turn off any tool or change its limits without a deploy.
 
+### What was built in Phase 4
+
+Everything runs today without external services, and switches to real ones through configuration (`.env.server.example`; see [infra/README.md](infra/README.md)).
+
+- **Monorepo (adjusted):** pnpm workspaces with the Next.js site kept at the root (moving it to `apps/web` would break the Vercel setup for no gain), plus `packages/shared` (states, error codes, API contracts), `packages/server` (config, drivers, services), `apps/api` (Fastify REST API, janitor, `dev:all`), `workers/image` (Sharp) and `workers/pdf` (pdf-lib). Workers reuse the tested processors in `src/tools/`; server limits live in the registry (`server` on each tool).
+- **Drivers behind interfaces:** MongoDB or in-memory metadata store; S3-compatible or local signed storage; MongoDB-backed or in-memory queue (leases, retry with backoff, dead letters); ClamAV (INSTREAM) or none. Staging/production refuse in-memory drivers, local storage, the default signing secret and running without a scanner (unless explicitly allowed).
+- **API `/api/v1`:** anonymous sessions (hashed tokens), quota, `POST /uploads` (signed PUT, size/type/tool checked first), `POST /uploads/{id}/complete`, `GET /files/{id}`, `POST /jobs` (idempotent, options validated by the tool's schema), `GET /jobs/{id}`, `POST /jobs/{id}/cancel`, `POST /jobs/{id}/download`, `DELETE /files/{id}`, `GET /tools`, `GET /usage`, `/healthz`, `/readyz`, and admin (`/admin/tools`, `/admin/metrics`). Errors follow the blueprint format with stable codes.
+- **Validation:** exact size, real format from the bytes, malware scan; rejected bytes deleted at once. Parser checks run in the worker.
+- **State machine:** `created → queued → processing → succeeded | failed | cancelled → expired/deleted`, every change a compare-and-set.
+- **Workers:** each job in a worker thread with heap and wall-clock limits, its own scratch directory (always removed), outputs reopened before success; Sharp adds AVIF/TIFF and refuses decompression bombs from the header. Containers: unprivileged, read-only, capabilities dropped, internal-only network (`docker-compose.yml`, `Dockerfile.service`).
+- **Deletion:** janitor deletes results 24 h after success and 1 h after failure, abandoned and rejected uploads, requeues jobs from crashed workers, and removes orphaned objects; the bucket lifecycle rule is a backstop.
+- **Routing:** with `NEXT_PUBLIC_API_URL` set, files over the browser limit but within the server limit are offered server processing; the page explains it and asks for consent before uploading, and offers "Delete from our servers now".
+- **Kill switch:** `PATCH /api/v1/admin/tools/{toolId}` disables a tool or lowers its limits without a deploy (never above the registry maximum), audit-logged.
+- **Tests:** 20 backend integration tests (end-to-end flows, IDOR on every endpoint, upload checks, signed-URL tampering, malware and disguised files, damaged/encrypted PDFs, decompression bomb, idempotency, cancel, janitor expiry and orphans, stuck-job recovery, thread time and memory limits, config safety, admin) and an e2e test that routes a 101 MB PDF through the real API.
+
 ### Done when
 
-- [ ] Cross-user access tests pass (no IDOR); malformed, oversized and decompression-bomb files fail safely.
-- [ ] Every terminal job state cleans scratch files; expiry is demonstrated in staging.
-- [ ] Queue age, failure rate, deletion lag and storage growth are monitored with alerts.
-- [ ] Load test results set the published limits.
+- [x] Cross-user access tests pass (no IDOR); malformed, oversized and decompression-bomb files fail safely.
+- [ ] Every terminal job state cleans scratch files; expiry is demonstrated in staging. (Scratch clean-up and expiry are tested; the staging demonstration needs the real services.)
+- [ ] Queue age, failure rate, deletion lag and storage growth are monitored with alerts. (`/api/v1/admin/metrics` exposes them; alert thresholds are in infra/README.md; connect them to your monitoring service.)
+- [ ] Load test results set the published limits. (`infra/load/jobs.k6.js` is ready; server limits in the registry are provisional until it runs on staging.)
 
 ---
 
@@ -351,11 +366,69 @@ Also allow pasting text, not only file upload.
 - Plans and usage limits with atomic quota counters. Payment provider checkout and signed webhooks (never trust redirects).
 - Account deletion removes all files and metadata.
 
+### What was built in Phase 5
+
+Off by default when deployed. Turn it on with configuration (see "Accounts, history and billing" in
+[infra/README.md](infra/README.md)). Anonymous use is unchanged.
+
+- **Auth:**
+  - Register, sign in and out, email verification, forgot and reset password, change password.
+  - Passwords are hashed with scrypt (OWASP parameters) and common ones are refused.
+  - Sign-in gives one generic error, with per-IP and per-account throttling.
+  - Email-link tokens are single-use and expire. They travel in the URL fragment, never in
+    server logs.
+  - A reset signs out every device; changing the password signs out the other devices.
+- **Sessions:** an `HttpOnly`, `SameSite=Lax` cookie on the API. Changes made with the cookie
+  must come from the site's own Origin (CSRF). Anonymous bearer sessions keep working. Files and
+  jobs created while signed in belong to the account on every device, and to no one else.
+- **Pages:**
+  - Account pages: `/login`, `/register`, `/forgot-password`, `/reset-password`,
+    `/verify-email`, `/dashboard` (plan and today's usage), `/history` and `/settings` (history
+    preference, password, billing, sign out, delete account).
+  - `/pricing` shows the plans. It shows a price only when one is configured, and says "Coming
+    soon" until billing is on.
+  - Account pages are `noindex`. Their forms can't be submitted before the page is
+    interactive, so a password can never end up in a URL.
+  - The header shows "Sign in" or "Account" only when accounts are on.
+- **History:** metadata only (tool, outcome, file count, sizes, duration; never names, options
+  or contents), with cursor pagination. It's kept 30 days (free) or 365 days (Pro), and can be
+  turned off, which deletes it. "Clear history" also deletes every file still stored for the
+  account.
+- **Plans and quota:**
+  - The plan catalog is in `packages/shared/src/plans.ts` (free account and Pro).
+  - Quota is per account across devices, or per anonymous session.
+  - Counting is atomic: a conditional increment that never goes over the limit, plus an atomic
+    claim on each input file, with usage refunded when a job can't be created.
+- **Billing (Stripe over its REST API):**
+  - Checkout requires a confirmed email. The customer portal handles card changes and
+    cancellation.
+  - The plan changes only from signed, timestamp-checked webhooks (each event processed once)
+    and from reconciliation, which always re-reads the subscription from Stripe. A browser
+    redirect never changes it.
+  - Payments are recorded once per invoice. The janitor reconciles customers every 6 hours.
+- **Account deletion:** cancels the subscription and deletes the Stripe customer first (stopping
+  if that fails). Then it deletes files (bytes first), jobs, history, sessions, tokens and the
+  account. Payment records are kept for accounting. An audit event and a confirmation email
+  follow.
+- **Tests:**
+  - 22 integration tests against a fake Stripe server, covering:
+    - auth flows, CSRF, throttling, token reuse
+    - cross-device ownership and IDOR
+    - quota under 12 and 10 concurrent requests
+    - history privacy and pagination
+    - webhook signature, replay, duplicates and stale events
+    - reconciliation, and deletion end to end
+  - A store contract test, which runs on MongoDB when `TEST_DATABASE_URL` is set.
+  - 4 Playwright tests, including a large-file job made while signed in showing up in history.
+
 ### Done when
 
-- [ ] Quota enforcement is atomic and tested under concurrency.
-- [ ] Billing state reconciles with the provider; webhooks are idempotent.
-- [ ] Account deletion is verified end to end.
+- [ ] Quota enforcement is atomic and tested under concurrency. (Tested on the in-memory store
+      and through the API. The same contract test runs on MongoDB with `TEST_DATABASE_URL`;
+      run it once a database is available.)
+- [ ] Billing state reconciles with the provider; webhooks are idempotent. (Tested against a fake
+      Stripe; confirm with Stripe test mode and `stripe listen` before going live.)
+- [x] Account deletion is verified end to end.
 
 ---
 
@@ -425,8 +498,8 @@ Also allow pasting text, not only file upload.
 | 1     | Site shell, tool registry & SEO pages | Done                                             |
 | 2     | Browser tools (MVP)                   | Done                                             |
 | 3     | Hardening & public launch             | Done (CI run and dashboards pending)             |
-| 4     | Backend: upload, jobs, workers        | Not started                                      |
-| 5     | Accounts, history & paid tier         | Not started                                      |
+| 4     | Backend: upload, jobs, workers        | Built (needs real services)                      |
+| 5     | Accounts, history & paid tier         | Built (needs email, Stripe, MongoDB)             |
 | 6     | Document & spreadsheet conversion     | Not started                                      |
 | 7     | Archives & extra image formats        | Not started                                      |
 | 8     | Ongoing                               | —                                                |

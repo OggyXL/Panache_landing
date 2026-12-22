@@ -79,6 +79,49 @@ export const ERROR_CODES = {
     message: "Uploads are paused while our security scan is unavailable.",
   },
   INTERNAL: { status: 500, retryable: true, message: "Something went wrong on our side." },
+
+  // Accounts and billing (Phase 5)
+  SIGN_IN_REQUIRED: { status: 401, retryable: false, message: "Sign in to continue." },
+  INVALID_CREDENTIALS: {
+    status: 401,
+    retryable: false,
+    message: "That email and password don't match an account.",
+  },
+  EMAIL_TAKEN: {
+    status: 409,
+    retryable: false,
+    message: "An account with this email already exists. Sign in instead.",
+  },
+  WEAK_PASSWORD: {
+    status: 422,
+    retryable: false,
+    message: "Use at least 10 characters, and avoid common passwords.",
+  },
+  INVALID_TOKEN: {
+    status: 400,
+    retryable: false,
+    message: "This link is invalid or has expired. Request a new one.",
+  },
+  EMAIL_NOT_VERIFIED: {
+    status: 403,
+    retryable: false,
+    message: "Confirm your email address first. Check your inbox for the link.",
+  },
+  ACCOUNTS_DISABLED: {
+    status: 404,
+    retryable: false,
+    message: "Accounts aren't available yet.",
+  },
+  BILLING_UNAVAILABLE: {
+    status: 503,
+    retryable: false,
+    message: "Paid plans aren't available yet.",
+  },
+  PAYMENT_PROVIDER_ERROR: {
+    status: 502,
+    retryable: true,
+    message: "The payment provider didn't respond. Try again in a moment.",
+  },
 } as const
 
 export type ErrorCode = keyof typeof ERROR_CODES

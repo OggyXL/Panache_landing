@@ -61,3 +61,6 @@ dist/
 !.env.server.example
 
 # Local backend data (dev and e2e)
+
+# Generated software bill of materials (pnpm sbom)
+/sbom.cdx.json

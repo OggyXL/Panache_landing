@@ -5,11 +5,13 @@ import { log } from "../logger"
 import type { FileRecord, JobRecord, SessionRecord } from "../store/types"
 import { effectiveTool } from "../tools"
 import type { Services } from "./context"
-import { consumeQuota } from "./quota"
+import { recordHistory } from "./history"
+import { consumeQuota, refundQuota } from "./quota"
+import { owns } from "./sessions"
 import { fileView, ownedFile } from "./uploads"
 
 function ownedJob(job: JobRecord | null, session: SessionRecord): JobRecord {
-  if (!job || job.sessionId !== session.id) throw new AppError("NOT_FOUND")
+  if (!job || !owns(session, job)) throw new AppError("NOT_FOUND")
   if (job.status === "expired" || job.status === "deleted") throw new AppError("GONE")
   return job
 }
@@ -23,7 +25,7 @@ export async function createJob(
   const existing = await services.store.findJob(session.id, request.idempotencyKey)
   if (existing) return jobView(services, existing)
 
-  const tool = await effectiveTool(services.store, request.toolId)
+  const tool = await effectiveTool(services, request.toolId)
   if (!tool) throw new AppError("VALIDATION_FAILED", "This tool can't process files on the server.")
   if (!tool.enabled) throw new AppError("TOOL_DISABLED")
 
@@ -38,7 +40,6 @@ export async function createJob(
     const file = ownedFile(await services.store.getFile(id), session)
     if (file.kind !== "input" || file.toolId !== tool.toolId)
       throw new AppError("VALIDATION_FAILED", "A file was uploaded for a different tool.")
-    if (file.jobId) throw new AppError("CONFLICT", "A file is already used by another job.")
     if (file.state === "validating" || file.state === "uploading")
       throw new AppError("CONFLICT", "A file is still being checked.")
     if (file.state === "rejected") throw new AppError((file.errorCode as never) ?? "INVALID_FILE")
@@ -49,12 +50,11 @@ export async function createJob(
   if (!options.success)
     throw new AppError("VALIDATION_FAILED", "Those options aren't valid for this tool.")
 
-  await consumeQuota(services, session.id, { jobs: 1, bytes: 0 })
-
   const now = new Date()
   const job: JobRecord = {
     id: randomId(),
     sessionId: session.id,
+    ...(session.userId ? { userId: session.userId } : {}),
     toolId: tool.toolId,
     inputFileIds: ids,
     outputFileIds: [],
@@ -65,22 +65,42 @@ export async function createJob(
     createdAt: now,
     queuedAt: now,
   }
-  try {
-    await services.store.insertJob(job)
-  } catch (error) {
-    // Two identical requests raced: the unique index kept one; return it.
-    const raced = await services.store.findJob(session.id, request.idempotencyKey)
-    if (raced) return jobView(services, raced)
-    throw error
-  }
   // Inputs now live as long as the job: until its results expire.
   const keepUntil = new Date(
     now.getTime() +
       RETENTION.succeededMs +
       services.config.JOB_TIMEOUT_MS * services.config.JOB_MAX_ATTEMPTS,
   )
+
+  // Claim every input atomically, so two concurrent jobs can never share a file.
+  const claimed: string[] = []
+  const release = () => Promise.all(claimed.map((id) => services.store.releaseFile(id, job.id)))
   for (const file of files) {
-    await services.store.updateFile(file.id, ["ready"], { jobId: job.id, expiresAt: keepUntil })
+    if (!(await services.store.claimFile(file.id, job.id, keepUntil))) {
+      await release()
+      // An identical request raced this one and took the files: return its job.
+      const raced = await services.store.findJob(session.id, request.idempotencyKey)
+      if (raced) return jobView(services, raced)
+      throw new AppError("CONFLICT", "A file is already used by another job.")
+    }
+    claimed.push(file.id)
+  }
+
+  try {
+    await consumeQuota(services, session, { jobs: 1, bytes: 0 })
+  } catch (error) {
+    await release()
+    throw error
+  }
+
+  try {
+    await services.store.insertJob(job)
+  } catch (error) {
+    await release()
+    await refundQuota(services, session, { jobs: 1, bytes: 0 })
+    const raced = await services.store.findJob(session.id, request.idempotencyKey)
+    if (raced) return jobView(services, raced)
+    throw error
   }
   await services.queue.enqueue(tool.queue, job.id)
   log.info("job.queued", { jobId: job.id, toolId: tool.toolId, files: files.length })
@@ -121,6 +141,7 @@ export async function cancelJob(services: Services, session: SessionRecord, jobI
     expiresAt: new Date(Date.now() + RETENTION.failedMs),
   })
   if (!updated) throw new AppError("CONFLICT", "This job has already finished.")
+  await recordHistory(services, updated)
   log.info("job.cancelled", { jobId })
   return jobView(services, updated)
 }

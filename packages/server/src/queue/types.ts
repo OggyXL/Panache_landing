@@ -1,4 +1,4 @@
-export type QueueName = "validate" | "image" | "pdf"
+export type QueueName = "validate" | "image" | "pdf" | "office"
 
 export type Lease = {
   jobId: string

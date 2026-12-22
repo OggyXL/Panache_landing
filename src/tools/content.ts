@@ -10,6 +10,15 @@ import compressImage from "./compress-image/content"
 import convertImage from "./convert-image/content"
 import cropRotateImage from "./crop-rotate-image/content"
 import csvToTsv from "./csv-to-tsv/content"
+import csvToXlsx from "./csv-to-xlsx/content"
+import docxToPdf from "./docx-to-pdf/content"
+import odpToPdf from "./odp-to-pdf/content"
+import odsToCsv from "./ods-to-csv/content"
+import odsToPdf from "./ods-to-pdf/content"
+import odtToPdf from "./odt-to-pdf/content"
+import pptxToPdf from "./pptx-to-pdf/content"
+import xlsxToCsv from "./xlsx-to-csv/content"
+import xlsxToPdf from "./xlsx-to-pdf/content"
 import jsonFormatter from "./json-formatter/content"
 import jsonToYaml from "./json-to-yaml/content"
 import resizeImage from "./resize-image/content"
@@ -28,6 +37,15 @@ export const TOOL_CONTENT: Record<string, ToolContent> = {
   "yaml-to-json": yamlToJson,
   "csv-to-tsv": csvToTsv,
   "tsv-to-csv": tsvToCsv,
+  "csv-to-xlsx": csvToXlsx,
+  "docx-to-pdf": docxToPdf,
+  "odt-to-pdf": odtToPdf,
+  "pptx-to-pdf": pptxToPdf,
+  "odp-to-pdf": odpToPdf,
+  "xlsx-to-pdf": xlsxToPdf,
+  "ods-to-pdf": odsToPdf,
+  "xlsx-to-csv": xlsxToCsv,
+  "ods-to-csv": odsToCsv,
   "convert-image": convertImage,
   "resize-image": resizeImage,
   "crop-rotate-image": cropRotateImage,

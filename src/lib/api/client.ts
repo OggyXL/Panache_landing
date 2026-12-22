@@ -4,22 +4,14 @@ import type {
   FileStatusResponse,
   JobResponse,
 } from "@filemora/shared"
+import { isSignedIn, setSignedIn } from "./account"
+import { API_URL, ApiError } from "./client-core"
 
 /**
  * Browser client for the processing API (Phase 4). Used only for files too large for the
  * browser; small files never leave the device. Off unless NEXT_PUBLIC_API_URL is set.
  */
-export const API_URL = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ?? ""
-export const serverProcessingAvailable = API_URL !== ""
-
-export class ApiError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-  ) {
-    super(message)
-  }
-}
+export { API_URL, ApiError, serverProcessingAvailable } from "./client-core"
 
 const SESSION_KEY = "filemora-session"
 let sessionPromise: Promise<string> | null = null
@@ -42,17 +34,22 @@ function session(): Promise<string> {
 }
 
 async function call<T>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
-  const token = await session()
+  // Signed in: the account's HttpOnly cookie, so the work shows up on every device and in
+  // history. Otherwise an anonymous session for this tab.
+  const account = isSignedIn()
   const res = await fetch(`${API_URL}/api/v1${path}`, {
     ...init,
+    ...(account ? { credentials: "include" as const } : {}),
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
+      ...(account ? {} : { Authorization: `Bearer ${await session()}` }),
       ...init.headers,
     },
   })
   if (res.status === 401 && !retried) {
-    sessionStorage.removeItem(SESSION_KEY)
+    // An expired account session falls back to anonymous use rather than failing.
+    if (account) setSignedIn(false)
+    else sessionStorage.removeItem(SESSION_KEY)
     return call(path, init, true)
   }
   const body = res.status === 204 ? null : await res.json().catch(() => null)

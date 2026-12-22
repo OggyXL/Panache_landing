@@ -1,4 +1,4 @@
-# Local and staging stack for the backend (Phase 4): API, workers, janitor, MongoDB, MinIO
+# Local and staging stack for the backend (Phase 4+): API, workers, janitor, MongoDB, MinIO
 # (S3-compatible) and ClamAV. Workers sit on an internal-only network: they can reach the
 # database, storage and scanner, but not the internet.
 #
@@ -60,6 +60,16 @@ services:
   worker-pdf:
     <<: *worker
     build: { <<: *build, args: { SERVICE_DIR: workers/pdf, SERVICE_PKG: "@filemora/worker-pdf" } }
+
+  # Office conversion (Phase 6). Set OFFICE_TOOLS_ENABLED=true in .env.server to use it.
+  worker-office:
+    <<: *worker
+    build: { context: ., dockerfile: Dockerfile.office }
+    # One LibreOffice process per job, each capped at JOB_MEMORY_MB of address space.
+    environment:
+      WORKER_CONCURRENCY: "2"
+    mem_limit: 4g
+    pids_limit: 256
 
   mongo:
     image: mongo:8

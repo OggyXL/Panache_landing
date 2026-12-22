@@ -7,6 +7,7 @@ import type { Lease, QueueName } from "../queue/types"
 import type { FileRecord } from "../store/types"
 import { effectiveTool } from "../tools"
 import type { Services } from "./context"
+import { recordHistory } from "./history"
 import { runInline, runIsolated, type Processor } from "./processor"
 import { validateUpload } from "./uploads"
 
@@ -29,13 +30,14 @@ export async function handleJob(services: Services, lease: Lease, runner: JobRun
   })
   if (!started) return lease.ack()
 
-  const tool = await effectiveTool(store, job.toolId)
+  const tool = await effectiveTool(services, job.toolId)
   await mkdir(config.WORKER_SCRATCH_DIR, { recursive: true })
   const workDir = await mkdtemp(
     path.join(config.WORKER_SCRATCH_DIR, `${job.id}-${started.attempts}-`),
   )
   const startedAt = Date.now()
   const uploaded: string[] = []
+  const outputIds: string[] = []
 
   try {
     if (!tool || !tool.enabled) throw new AppError("TOOL_DISABLED")
@@ -57,7 +59,14 @@ export async function handleJob(services: Services, lease: Lease, runner: JobRun
       inputs.push({ path: target, name: file.name, format: file.detectedFormat ?? "" })
     }
 
-    const input = { toolId: job.toolId, options: job.options, inputs, outDir, limits: tool.limits }
+    const input = {
+      toolId: job.toolId,
+      options: job.options,
+      inputs,
+      outDir,
+      limits: tool.limits,
+      timeoutMs: config.JOB_TIMEOUT_MS,
+    }
     const result =
       config.WORKER_ISOLATION === "thread" && runner.threadEntry
         ? await runIsolated(runner.threadEntry, input, {
@@ -68,7 +77,6 @@ export async function handleJob(services: Services, lease: Lease, runner: JobRun
 
     const now = new Date()
     const expiresAt = new Date(now.getTime() + RETENTION.succeededMs)
-    const outputIds: string[] = []
     for (const output of result.outputs) {
       if (!path.resolve(output.path).startsWith(path.resolve(outDir) + path.sep))
         throw new AppError("OUTPUT_INVALID")
@@ -80,6 +88,7 @@ export async function handleJob(services: Services, lease: Lease, runner: JobRun
       const record: FileRecord = {
         id,
         sessionId: job.sessionId,
+        ...(job.userId ? { userId: job.userId } : {}),
         kind: "output",
         toolId: job.toolId,
         jobId: job.id,
@@ -107,6 +116,7 @@ export async function handleJob(services: Services, lease: Lease, runner: JobRun
     for (const fileId of job.inputFileIds) {
       await store.updateFile(fileId, ["ready"], { expiresAt })
     }
+    await recordHistory(services, done)
     log.info("job.succeeded", {
       jobId: job.id,
       toolId: job.toolId,
@@ -115,8 +125,13 @@ export async function handleJob(services: Services, lease: Lease, runner: JobRun
     })
     await lease.ack()
   } catch (error) {
-    // Remove anything this attempt stored.
+    // Remove anything this attempt stored: the bytes and their records.
     for (const key of uploaded) await storage.delete(key).catch(() => {})
+    for (const id of outputIds) {
+      await store
+        .updateFile(id, ["ready"], { state: "deleted", expiresAt: new Date() })
+        .catch(() => null)
+    }
     const code = isAppError(error) ? error.code : "PROCESSOR_FAILED"
     const retryable = isAppError(error) ? error.retryable : false
     log.warn("job.attempt_failed", {
@@ -133,12 +148,13 @@ export async function handleJob(services: Services, lease: Lease, runner: JobRun
       if (requeued) return lease.retry(backoff(started.attempts))
       return lease.ack()
     }
-    await store.updateJob(job.id, ["processing"], {
+    const failed = await store.updateJob(job.id, ["processing"], {
       status: "failed",
       errorCode: code,
       completedAt: new Date(),
       expiresAt: new Date(Date.now() + RETENTION.failedMs),
     })
+    if (failed) await recordHistory(services, failed)
     if (retryable) await lease.deadLetter(code)
     else await lease.ack()
   } finally {
